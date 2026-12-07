@@ -8,9 +8,10 @@ const LS_AUTH = {
   expires: 'tc_auth_expires',
 };
 
-// API 地址前缀（和 api.js 保持一致）
-const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '');
-const api = (path) => API_BASE ? (API_BASE + path) : path;
+// API 地址前缀（统一指向 Cloudflare Worker，绕开 Vite proxy 超时问题）
+const DEFAULT_BASE = 'https://wlw.wlu0211.workers.dev';
+const API_BASE = (import.meta.env.VITE_API_BASE || DEFAULT_BASE).replace(/\/+$/, '');
+const api = (path) => API_BASE + path;
 
 /** 获取存储的 token */
 export function getToken() {

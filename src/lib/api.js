@@ -1,13 +1,10 @@
 import { normalizeFolders } from './model.js';
 import { getToken } from './auth.js';
 
-// API 地址前缀：
-//   开发时（dev）：Vite proxy 把 /api 转发到 localhost:8787
-//   生产时（build）：读取 VITE_API_BASE 环境变量，指向内网穿透地址
-const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/+$/, '');
-
-/** 拼接完整 API URL（有 base 时用绝对地址，否则保持 /api 让 Vite proxy 处理） */
-const api = (path) => API_BASE ? (API_BASE + path) : path;
+// API 地址前缀：统一指向 Cloudflare Worker（绕开 Vite proxy 可能的超时/DNS 问题）
+const DEFAULT_BASE = 'https://wlw.wlu0211.workers.dev';
+const API_BASE = (import.meta.env.VITE_API_BASE || DEFAULT_BASE).replace(/\/+$/, '');
+const api = (path) => API_BASE + path;
 
 /** 获取带 token 的 headers */
 function authHeaders(extra = {}) {
