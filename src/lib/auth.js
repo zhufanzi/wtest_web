@@ -11,6 +11,7 @@ const LS_AUTH = {
 // API 地址前缀：使用生产自定义域名
 const DEFAULT_BASE = 'https://api.wtest.online';
 const API_BASE = (import.meta.env?.VITE_API_BASE || DEFAULT_BASE).replace(/\/+$/, '');
+const API_HOST = new URL(API_BASE).host;
 const api = (path) => API_BASE + path;
 
 /** 获取存储的 token */
@@ -76,7 +77,7 @@ async function credentialsRequest(path, username, password) {
     } catch {
       throw new Error(controller.signal.aborted
         ? '登录服务连接超时，请检查网络或联系管理员确认域名配置'
-        : `无法连接认证服务（${API_BASE}），请检查网络或联系管理员确认域名配置`);
+        : `无法连接认证服务（${API_HOST}），请检查网络或联系管理员确认域名配置`);
     }
     let data;
     try { data = await res.json(); }

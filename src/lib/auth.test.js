@@ -59,10 +59,22 @@ test('login preserves the server error on HTTP 401 without storing credentials',
   assert.equal(values.size, 0);
 });
 
+test('login does not store credentials on HTTP failure even when the body looks successful', async t => {
+  const { values } = setup(t, async () => new Response(JSON.stringify({
+    ok: true,
+    token: 'session-token',
+    username: 'tester',
+    expires_at: futureExpiry,
+  }), { status: 503, headers: { 'Content-Type': 'application/json' } }));
+
+  await assert.rejects(apiLogin('tester', 'not-a-real-password'));
+  assert.equal(values.size, 0);
+});
+
 test('login translates network failures into a service connection message', async t => {
   const { values } = setup(t, async () => { throw new TypeError('Failed to fetch'); });
 
-  await assert.rejects(apiLogin('tester', 'not-a-real-password'), /无法连接认证服务（api\.wtest\.online）/);
+  await assert.rejects(apiLogin('tester', 'not-a-real-password'), /无法连接认证服务（(?:https:\/\/)?api\.wtest\.online）/);
   assert.equal(values.size, 0);
 });
 
@@ -105,6 +117,8 @@ test('login rejects a non-JSON response with a clear error and no stored credent
 
 test('login rejects invalid business responses without storing credentials', async t => {
   for (const [name, body] of [
+    ['null response', null],
+    ['array response', []],
     ['negative business result', { ok: false, token: 'session-token', username: 'tester', expires_at: futureExpiry }],
     ['missing business confirmation', { token: 'session-token', username: 'tester', expires_at: futureExpiry }],
     ['non-boolean confirmation', { ok: 'true', token: 'session-token', username: 'tester', expires_at: futureExpiry }],
@@ -152,6 +166,6 @@ test('register rejects an invalid success response without storing credentials',
 test('register shares the friendly service connection error', async t => {
   const { values } = setup(t, async () => { throw new TypeError('Failed to fetch'); });
 
-  await assert.rejects(apiRegister('new-user', 'not-a-real-password'), /无法连接认证服务（api\.wtest\.online）/);
+  await assert.rejects(apiRegister('new-user', 'not-a-real-password'), /无法连接认证服务（(?:https:\/\/)?api\.wtest\.online）/);
   assert.equal(values.size, 0);
 });
