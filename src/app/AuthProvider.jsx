@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { isLoggedIn, getUsername, apiLogin, apiRegister, apiLogout, apiMe, clearAuth } from '../lib/auth.js';
+import { isLoggedIn, getUsername, apiLogin, apiRegister, apiLogout, apiMe, clearAuth, apiUpdateProfile, apiChangePassword } from '../lib/auth.js';
 
 const AuthCtx = createContext(null);
 export const useAuth = () => useContext(AuthCtx);
@@ -21,7 +21,7 @@ export function AuthProvider({ children }) {
       }
       try {
         const me = await apiMe();
-        if (!cancelled) setUser({ username: me.username });
+        if (!cancelled) setUser(me);
       } catch {
         clearAuth();
         if (!cancelled) setUser(null);
@@ -34,13 +34,15 @@ export function AuthProvider({ children }) {
 
   const login = useCallback(async (username, password) => {
     const data = await apiLogin(username, password);
-    setUser({ username: data.username });
+    const profile = await apiMe().catch(() => ({ username: data.username }));
+    setUser(profile);
     return data;
   }, []);
 
   const register = useCallback(async (username, password) => {
     const data = await apiRegister(username, password);
-    setUser({ username: data.username });
+    const profile = await apiMe().catch(() => ({ username: data.username }));
+    setUser(profile);
     return data;
   }, []);
 
@@ -49,14 +51,29 @@ export function AuthProvider({ children }) {
     setUser(null);
   }, []);
 
+  const updateProfile = useCallback(async (profile) => {
+    const data = await apiUpdateProfile(profile);
+    setUser(current => ({ ...current, display_name: data.display_name, avatar: data.avatar }));
+    return data;
+  }, []);
+
+  const changePassword = useCallback(async (passwords) => {
+    const data = await apiChangePassword(passwords);
+    clearAuth();
+    setUser(null);
+    return data;
+  }, []);
+
   const value = React.useMemo(() => ({
     user,
     checking,
     login,
     register,
     logout,
+    updateProfile,
+    changePassword,
     isAuthenticated: !!user,
-  }), [user, checking, login, register, logout]);
+  }), [user, checking, login, register, logout, updateProfile, changePassword]);
 
   return <AuthCtx.Provider value={value}>{children}</AuthCtx.Provider>;
 }

@@ -1,4 +1,4 @@
-import { useCallback,useRef } from 'react';import { useApp,useDialogApi,useToastApi,collapseStore } from '../app/AppProvider.jsx';
+import { useCallback,useRef } from 'react';import { useApp,useDialogApi,useToastApi,useImportProgressApi,collapseStore } from '../app/AppProvider.jsx';
 import { parseCSVText, readTextSmart, ensureCaseNos, toCSV, countMojibake } from '../lib/csv.js';
 import {
   findProject,findPlatform,findVersion,findFile,nid,getOrCreateProject,getOrCreatePlatform,
@@ -18,6 +18,7 @@ export function useActions(){
   const {domain,domainDispatch,ui,uiDispatch,useServer,setUseServer}=useApp();
   const dialogApi=useDialogApi();
   const toastApi=useToastApi();
+  const progressApi=useImportProgressApi();
   // 某些动作会「先建文件、再开用例弹窗」，弹窗回调执行时闭包里的 domain 可能已过期，
   // 统一从 ref 读取最新状态，避免新建文件后写入丢失。
   const domainRef=useRef(domain); domainRef.current=domain;
@@ -25,6 +26,9 @@ export function useActions(){
   /* ---------- 基础 UI 动作 ---------- */
   const toast=useCallback((message,variant='info')=>toastApi.show(message,variant),[toastApi]);
   const closeToast=useCallback(()=>toastApi.clear(),[toastApi]);
+  const startProgress=useCallback((message='准备中…')=>progressApi.start(message),[progressApi]);
+  const updateProgress=useCallback((phase,percent,message)=>progressApi.update(phase,percent,message),[progressApi]);
+  const finishProgress=useCallback(()=>progressApi.finish(),[progressApi]);
   const openDialog=useCallback((dialog)=>dialogApi.push({id:Date.now()+'-'+Math.random(),...dialog}),[dialogApi]);
   const replaceDialog=useCallback((dialog)=>dialogApi.replace(dialog),[dialogApi]);
   // 原地更新栈顶弹窗：保持组件实例与弹窗动效不复位，用于「上一个/下一个」快速切换
@@ -606,33 +610,40 @@ export function useActions(){
     const opts=options||{};
     const dirSpecs=Array.isArray(opts.dirs)?opts.dirs:[];   // [{platform, version}] 需创建的（可能为空的）目录；version 可为 'a/b/c' 深层路径
     const dirProjName=opts.projectName||null;
+    const silentProgress=!!opts.noStartProgress;             // true = 外层统一管进度，本函数不再报告任何百分比
+    if(!silentProgress) startProgress('准备导入…');
+    const reportPct=(phase,pct,msg)=>{ if(!silentProgress) updateProgress(phase,pct,msg); };
+    try{
     const snapshots=payload.map(item=>{
       const old=fileByRelPath(domain,item.relPath);
       return {rel:item.relPath,oldCases:old?JSON.parse(JSON.stringify(old.cases)):null};
     });
+    reportPct(0,5,'解析导入项 ('+payload.length+' 个文件)');
     let state=domain;
     let serverOK=false;
     if(useServer){
       try{
+        reportPct(1,12,'创建服务端目录…');
         if(dirSpecs.length){
           const mk=[];
           dirSpecs.forEach(({platform,version})=>{
             const pn=dirProjName||(payload[0]?decodeURIComponent(payload[0].relPath.split('/')[0]):'');
             if(!pn) return;
-            // version 可为 'a/b/c' 深层路径：逐段编码
             const vSegs=version?String(version).split('/').filter(Boolean).map(encSeg):[];
             mk.push([encSeg(pn),encSeg(platform)].concat(vSegs).join('/'));
           });
           await Promise.all([...new Set(mk)].map(r=>apiMkdir(r).catch(()=>{})));
         }
+        reportPct(1,22,'上传文件到服务端…');
         await apiImportFiles(payload);
+        reportPct(1,35,'同步服务端数据…');
         state=await loadServer(); domainDispatch({type:'SET_STATE',state}); serverOK=true;
       }
       catch(e){ console.warn('服务端导入失败，回退本地',e); }
     }
     if(!serverOK){
+      reportPct(2,42,'创建目录结构…');
       const next={...domain,_uid:domain._uid};
-      // 沿名称链逐级创建子目录（任意深度），返回末端 folder
       const ensureFolderChain=(p,nameSegs)=>{
         let list=p.versions||[],node=null;
         for(const seg of nameSegs){
@@ -643,7 +654,6 @@ export function useActions(){
         }
         return node;
       };
-      // 先创建（可能为空的）目录：platform = 第 1 段，version = 其余段组成的深层路径
       if(dirSpecs.length){
         const pn=dirProjName||(payload[0]?decodeURIComponent(payload[0].relPath.split('/')[0]):'');
         if(pn){
@@ -654,13 +664,14 @@ export function useActions(){
           });
         }
       }
-      payload.forEach(item=>{
+      const total=payload.length;
+      for(let i=0;i<total;i++){
+        const item=payload[i];
         const segs=item.relPath.split('/');
         const pr=getOrCreateProject(next,decodeURIComponent(segs[0]));
         const p=getOrCreatePlatform(next,pr,decodeURIComponent(segs[1]));
         let f;
         if(segs.length>=4){
-          // 段 2..n-1 为子目录链（支持任意深度），最后一段为文件名
           const dirSegs=segs.slice(2,-1).map(decodeURIComponent);
           const v=ensureFolderChain(p,dirSegs);
           f=getOrCreateFile(next,v,decodeURIComponent(segs[segs.length-1]).replace(/\.csv$/i,''));
@@ -669,10 +680,12 @@ export function useActions(){
           f.cases=parseCSVText(item.text).filter(c=>c.name).map(c=>toCaseObj(next,c));
           ensureCaseNos(f.cases);
         }else f.cases.push(...parseCSVText(item.text).filter(c=>c.name).map(c=>toCaseObj(next,c)));
-      });
+        if(total>0) reportPct(2,42+Math.round((i+1)/total*45),'导入中 '+Math.round((i+1)/total*100)+'% ('+(i+1)+'/'+total+')');
+      }
       state=next;
       domainDispatch({type:'SET_STATE',state:next});
     }
+    reportPct(3,94,'计算差异对比…');
     const diffs=[];
     snapshots.forEach(sn=>{
       if(!sn.oldCases)return;
@@ -682,8 +695,12 @@ export function useActions(){
     });
     const extra=dirSpecs.length?('，'+dirSpecs.length+' 个文件夹'):'';
     const summary=summaryText+'：'+payload.length+' 个文件'+extra+(serverOK?'已写入 testdata 目录，原始文件未改动。':'已导入（本地模式）。');
+    reportPct(3,100,'导入完成');
     return {diffs,summary,newCount:payload.length-diffs.length};
-  },[domain,useServer,domainDispatch]);
+    }finally{
+      if(!silentProgress) finishProgress();
+    }
+  },[domain,useServer,domainDispatch,startProgress,updateProgress,finishProgress]);
 
   const importFiles=useCallback(async({csvs,contents,projectName,platformName,versionName,fileNames})=>{
     const dirSegs=[encSeg(projectName),encSeg(platformName)];
@@ -710,58 +727,131 @@ export function useActions(){
 
   // 按文件夹层级导入到指定项目：relPath = 项目/目录/子目录/文件
   // dirs：拖动时收集到的目录相对路径（可仅导入空文件夹，不强制要求 CSV）
+  // 当 domain.projects 为空时，自动用拖入文件的根目录名作为项目名：
+  //   1 个根目录 → 创建 1 个项目
+  //   多个根目录 → 每个根目录各创建 1 个项目
   const importFolderInto=useCallback(async(files,projectName,dirs)=>{
     const list=Array.from(files||[]);
     const dirList=Array.from(dirs||[]);
     const csvs=list.filter(f=>/\.csv$/i.test(f.name));
     if(!csvs.length&&!dirList.length) return {error:'没有可导入的文件或文件夹'};
-    const projName=projectName||((ui.currentSel.type!=='all'&&ui.currentSel.prid)
-      ? (findProject(domain,ui.currentSel.prid)?.name||'导入项目')
-      : (domain.projects[0]?.name||'导入项目'));
-    // 公共根（拖入的最外层文件夹）：统一剥离，保证「文件」与「文件夹」落到同一处
-    const allRels=list.map(f=>f.__relPath||f.webkitRelativePath||f.name).concat(dirList);
-    let root=null;
-    const firsts=allRels.map(r=>String(r).split('/')[0]);
-    if(firsts.length&&firsts.every(s=>s===firsts[0])) root=firsts[0];
-    // 统一映射：剥离公共根后，剩余层级按 目录 = segs[0]、子目录 = segs[1] 还原；
-    // 文件与其所在目录使用同一套规则，避免「文件进一层、空目录进另一层」的错位。
-    const mapSegs=rel=>{ let segs=String(rel).split('/').filter(Boolean); if(root&&segs[0]===root) segs=segs.slice(1); return segs; };
-    const dirSpecs=[];
-    const dirSeen=new Set();
-    const addDirSpec=(segs)=>{
-      if(!segs.length) return;
-      const key=segs.join('|');                    // 完整层级做 key，深层目录不互相吞并
-      if(dirSeen.has(key)) return; dirSeen.add(key);
-      // platform = 第 1 段；version = 其余段组成的深层路径（支持 >2 层真实深度）
-      dirSpecs.push({platform:segs[0],version:segs.length>1?segs.slice(1).join('/'):null});
+    startProgress('准备中…');
+    let maxPct=0;                                      // 单调上限：任何新值都 ≥ 上一个
+    const emitPct=(pct,msg)=>{
+      const safe=Math.max(0,Math.min(100,pct));
+      if(safe>=maxPct){ maxPct=safe; updateProgress(0,safe,msg); }
     };
-    // 1) 拖入的每个目录
-    dirList.forEach(d=>addDirSpec(mapSegs(d)));
-    // 2) 文件所在目录（即使该目录未出现在 dirs 里也补上，并确保文件落在同一目录下）
-    const filePlacements=csvs.map(f=>{
-      const segs=mapSegs(f.__relPath||f.webkitRelativePath||f.name);
-      const dirSegs=segs.slice(0,-1);           // 去掉文件名
-      addDirSpec(dirSegs);
-      return {file:f, segs};
-    });
-    // 3) 仅拖入一个空文件夹（无文件、无子目录）：把它本身建成项目下的目录
-    if(!dirSpecs.length&&!csvs.length&&dirList.length){
-      let segs=mapSegs(dirList[0]);
-      if(!segs.length) segs=[String(dirList[0]).split('/').filter(Boolean)[0]].filter(Boolean);
-      addDirSpec(segs);
+    try{
+    emitPct(2,'分析目录结构…');
+    // 所有路径的首段 = 顶层根目录（即拖入时最外层的文件夹名）
+    const allRels=list.map(f=>f.__relPath||f.webkitRelativePath||f.name).concat(dirList);
+    const firsts=allRels.map(r=>String(r).split('/')[0]).filter(Boolean);
+    const uniqueRoots=[...new Set(firsts)];
+    const autoProj=!domain.projects.length;                    // 无项目时自动建项目
+    const multiProj=autoProj&&uniqueRoots.length>1;            // 多根目录 → 多项目
+
+    const groups=multiProj
+      ? uniqueRoots.map(root=>({ projName:root, rels:[], dirs:[] }))
+      : [{ projName: projectName||(uniqueRoots.length===1?uniqueRoots[0]:(domain.projects[0]?.name||'导入项目')), rels:[], dirs:[] }];
+
+    if(multiProj){
+      const findGroup=first=>groups.find(g=>g.projName===first);
+      list.forEach(f=>{
+        const first=String(f.__relPath||f.webkitRelativePath||f.name).split('/')[0];
+        const g=findGroup(first); if(g) g.rels.push(f);
+      });
+      dirList.forEach(d=>{
+        const first=String(d).split('/')[0];
+        const g=findGroup(first); if(g) g.dirs.push(d);
+      });
+    }else{
+      groups[0].rels=list; groups[0].dirs=dirList;
     }
-    const payload=[];
-    await Promise.all(filePlacements.map(({file,segs})=>new Promise(resolve=>{
-      const fname=segs[segs.length-1];
-      const dirSegs=segs.slice(0,-1);
-      readTextSmart(file,text=>{
-        const relParts=[projName].concat(dirSegs).concat(fname);
-        payload.push({relPath:relParts.map(encSeg).join('/'),text});
+
+    const totalGroups=groups.length;
+    const allFilePlacements=[];
+    const allDirSpecs=[];
+    const allMappings=[];
+
+    for(let gi=0;gi<totalGroups;gi++){
+      const g=groups[gi];
+      const projName=g.projName;
+      if(!projName) continue;
+      const gCsvs=g.rels.filter(f=>/\.csv$/i.test(f.name));
+      const gDirs=g.dirs;
+      let root=null;
+      if(multiProj){ root=projName; }
+      else{
+        const gFirsts=g.rels.map(f=>String(f.__relPath||f.webkitRelativePath||f.name).split('/')[0])
+          .concat(gDirs.map(d=>String(d).split('/')[0]));
+        if(gFirsts.length&&gFirsts.every(s=>s===gFirsts[0])) root=gFirsts[0];
+      }
+      const mapSegs=rel=>{ let segs=String(rel).split('/').filter(Boolean); if(root&&segs[0]===root) segs=segs.slice(1); return segs; };
+      const dirSpecs=[];
+      const dirSeen=new Set();
+      const addDirSpec=(segs)=>{
+        if(!segs.length) return;
+        const key=segs.join('|');
+        if(dirSeen.has(key)) return; dirSeen.add(key);
+        dirSpecs.push({platform:segs[0],version:segs.length>1?segs.slice(1).join('/'):null});
+      };
+      gDirs.forEach(d=>addDirSpec(mapSegs(d)));
+      const filePlacements=gCsvs.map(f=>{
+        const segs=mapSegs(f.__relPath||f.webkitRelativePath||f.name);
+        const dirSegs=segs.slice(0,-1);
+        addDirSpec(dirSegs);
+        return {file:f, segs, projName};
+      });
+      if(!dirSpecs.length&&!gCsvs.length&&gDirs.length){
+        let segs=mapSegs(gDirs[0]);
+        if(!segs.length) segs=[String(gDirs[0]).split('/').filter(Boolean)[0]].filter(Boolean);
+        addDirSpec(segs);
+      }
+      allDirSpecs.push({projName, dirSpecs});
+      allFilePlacements.push(...filePlacements);
+      allMappings.push({projName});
+    }
+
+    emitPct(15,'读取 '+allFilePlacements.length+' 个文件…');
+    const total=allFilePlacements.length;
+    const payloadsByProj=new Map();
+    await Promise.all(allFilePlacements.map((fp,idx)=>new Promise(resolve=>{
+      const fname=fp.segs[fp.segs.length-1];
+      const dirSegs=fp.segs.slice(0,-1);
+      readTextSmart(fp.file,text=>{
+        const relParts=[fp.projName].concat(dirSegs).concat(fname);
+        const relPath=relParts.map(encSeg).join('/');
+        if(!payloadsByProj.has(fp.projName)) payloadsByProj.set(fp.projName,[]);
+        payloadsByProj.get(fp.projName).push({relPath,text});
+        emitPct(15+Math.round((idx+1)/Math.max(total,1)*35),'读取文件 '+(idx+1)+'/'+Math.max(total,1));
         resolve();
       });
     })));
-    return applyImportPayload(payload,'文件夹导入完成',true,{dirs:dirSpecs,projectName:projName});
-  },[ui.currentSel,domain,applyImportPayload]);
+
+    emitPct(50,'写入数据…');
+    const results=[];
+    let gi=0;
+    for(const mp of allMappings){
+      const projName=mp.projName;
+      if(!projName) continue;
+      const payload=payloadsByProj.get(projName)||[];
+      const dirSpecs=(allDirSpecs.find(x=>x.projName===projName)||{}).dirSpecs||[];
+      emitPct(50+Math.round((gi+1)/Math.max(totalGroups,1)*45),'导入项目 '+projName+'…');
+      const r=await applyImportPayload(payload,'文件夹导入完成',true,{dirs:dirSpecs,projectName:projName,noStartProgress:true});
+      if(r) results.push({...r, projName});
+      gi++;
+    }
+
+    emitPct(100,'导入完成');
+    finishProgress();
+    if(results.length===0) return {error:'没有可导入的文件或文件夹'};
+    if(results.length===1) return results[0];
+    const mergedDiffs=results.flatMap(r=>r.diffs||[]);
+    const mergedSummary=results.map(r=>`「${r.projName}」: ${r.summary||''}`).join(' · ');
+    const mergedNew=results.reduce((a,r)=>a+(r.newCount||0),0);
+    return {diffs:mergedDiffs,summary:mergedSummary,newCount:mergedNew};
+    }catch(e){ finishProgress(); throw e; }
+  },[domain,applyImportPayload,startProgress,updateProgress,finishProgress]);
 
   const importFolder=useCallback(async(files,dirs)=>{
     const result=await importFolderInto(files,null,dirs);
@@ -1047,7 +1137,7 @@ export function useActions(){
   const api=useRef(null);
   if(!api.current) api.current={};
   Object.assign(api.current,{
-    domain,ui,toast,closeToast,openDialog,replaceDialog,patchDialog,closeDialog,closeAllDialogs,confirm,prompt,
+    domain,ui,toast,closeToast,startProgress,updateProgress,finishProgress,openDialog,replaceDialog,patchDialog,closeDialog,closeAllDialogs,confirm,prompt,
     selectNode,setFilter,setPageSelection,toggleCollapse,afterMutate,
     editCurrent,deleteCurrent,canEditCurrent,
     addProject,addPlatform,addVersion,addFolder,addFile,renameNode,deleteNode,

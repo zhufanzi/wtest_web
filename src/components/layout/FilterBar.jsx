@@ -39,7 +39,7 @@ export default function FilterBar({actions,useServer}){
       <Button size="sm" className="node-btn node-btn-del" isDisabled={!actions.canEditCurrent}
         onPress={actions.deleteCurrent}>删除</Button>
       <Popover>
-        <Popover.Trigger><Button size="sm" className="cols-trigger" variant="ghost"><IconSettings size={17}/> 列设置</Button></Popover.Trigger>
+        <Popover.Trigger><Button size="sm" className="cols-trigger" variant="ghost"><IconSettings size={34}/> 列设置</Button></Popover.Trigger>
         <Popover.Content>
           <Popover.Dialog>
             <div className="cols-pop">

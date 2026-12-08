@@ -5,6 +5,7 @@ import { rowKey } from '../../lib/model.js';
 import { padNo } from '../../lib/csv.js';
 import { PriorityBadge, StatusBadge } from '../common/Badges.jsx';
 import { IconEdit, IconDelete, IconExecute } from '../common/Icons.jsx';
+import emptyTestcase from '../../assets/empty-testcase.png';
 
 // 各列最小可读宽度（px）：宽度不足时优先保证这些列，超出容器则横向滚动
 const MIN_W = {0:32,1:38,2:46,3:54,4:100,5:68,6:62,7:62,8:62,9:80,10:100,11:100,12:56,13:72};
@@ -139,7 +140,7 @@ function CaseTable({view,actions,ui}){
           </span>}
         </Table.Column>)}
       </Table.Header>
-      <Table.Body renderEmptyState={()=><div style={{padding:40,textAlign:'center',color:'#86868b'}}>无匹配用例</div>}>
+      <Table.Body renderEmptyState={()=><div className="ct-empty"><img src={emptyTestcase} alt=""/><span>无匹配用例</span></div>}>
         {pageItems.map(x=><BodyRow key={rowKey(x)} x={x} vis={vis} widths={widths} actions={actions}/>)}
       </Table.Body>
       </Table.Content>

@@ -7,7 +7,7 @@ import { countView, selName, totalCount } from '../../app/selectors.js';
 
 const KIND_OPTS=[
   {id:'view',label:'当前用例文档（CSV）'},
-  {id:'zip',label:'项目压缩包（ZIP，保留目录层级）'},
+  {id:'zip',label:'项目压缩包'},
   {id:'json',label:'备份 JSON（全量数据）'},
 ];
 
@@ -41,7 +41,7 @@ export default function ExportDialog({dialog,actions}){
         ? `将导出全部项目的 ${allCount} 条用例为 CSV（忽略当前筛选条件）。`
         : `将导出「${curName}」下的 ${viewCount} 条用例为 CSV（含当前搜索与筛选条件）。`)
     : kind==='zip'
-      ? `将打包 ${zipProjects.length} 个项目的 ${zipFiles} 个用例文件，保留「项目 / 目录 / 子目录 / 文件」层级。`
+      ? `将打包 ${zipProjects.length} 个项目的 ${zipFiles} 个用例文件，打包成.zip压缩包。`
       : `将导出全部 ${domain.projects.length} 个项目的 ${total} 条用例为 JSON，可用于备份或迁移到其它设备。`;
 
   const empty=kind==='view'?(viewScope==='all'?allCount===0:viewCount===0)
@@ -75,7 +75,7 @@ export default function ExportDialog({dialog,actions}){
       </SelectField>}
 
       {kind==='zip'&&<SelectField label="导出范围" selectedKey={zipScope} onSelectionChange={k=>setZipScope(String(k))}>
-        <ListBoxItem key="__ALL__" id="__ALL__">全部项目（每个项目一个顶层目录）</ListBoxItem>
+        <ListBoxItem key="__ALL__" id="__ALL__">全部项目</ListBoxItem>
         {domain.projects.map(pr=><ListBoxItem key={pr.id} id={pr.id}>{`${pr.name}（${countFiles(pr)} 个文件）`}</ListBoxItem>)}
       </SelectField>}
 

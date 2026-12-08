@@ -8,7 +8,7 @@ import { IconFolder, IconDoc } from '../common/Icons.jsx';
 // 解析当前选中节点：folderKey = 新建文件夹时的默认上级；dirKey = 该节点自身所在目录（用于新建用例文件）
 function resolveCtx(domain,sel){
   const s=sel||{type:'all'};
-  const home={scene:'all',prid:null,pid:null,vid:null,folderKey:'',dirKey:'',files:[],path:'项目库根目录'};
+  const home={scene:'all',prid:null,pid:null,vid:null,folderKey:'',dirKey:'',files:[],path:'项目库'};
   if(s.type==='all') return home;
   const pr=domain.projects.find(p=>p.id===s.prid)||null;
   if(!pr) return home;
@@ -42,10 +42,10 @@ function resolveCtx(domain,sel){
 
 // 由上级目录 key 推导「将新建什么」：不选=项目，项目=目录，目录/子目录=子目录
 function resolveTarget(domain,key){
-  if(!key) return {kind:'project',prid:null,pid:null,path:'项目库根目录'};
+  if(!key) return {kind:'project',prid:null,pid:null,path:'项目库'};
   const seg=String(key).split(':');
   const pr=domain.projects.find(x=>x.id===seg[1])||null;
-  if(!pr) return {kind:'project',prid:null,pid:null,path:'项目库根目录'};
+  if(!pr) return {kind:'project',prid:null,pid:null,path:'项目库'};
   if(seg[0]==='pr') return {kind:'platform',prid:pr.id,pid:null,path:pr.name};
   const p=(pr.platforms||[]).find(x=>x.id===seg[2])||null;
   if(!p) return {kind:'platform',prid:pr.id,pid:null,path:pr.name};
@@ -83,6 +83,15 @@ export default function NewItemDialog({dialog,actions}){
   const [name,setName]=React.useState('');
   const [parentKey,setParentKey]=React.useState(ctx.folderKey||'');
   const [newFileName,setNewFileName]=React.useState('');
+  const [emptyPrjName,setEmptyPrjName]=React.useState('');
+
+  // 「新增用例」页签在无项目时的内联引导：直接建项目并留在本弹窗继续新增用例
+  const createProjectAndContinue=()=>{
+    const n=String(emptyPrjName||'').trim();
+    if(!n){ actions.toast('请输入项目名称','warning'); return; }
+    actions.addProject(n);   // 不关闭弹窗：项目创建后下方自动出现归属位置选择
+    setEmptyPrjName('');
+  };
 
   /* ---------- 上级目录（新建文件夹）：多级联选择 项目 → 目录 → 子目录 ---------- */
   // 侧栏选中项变化时，上级目录默认跟随当前选中节点
@@ -149,7 +158,7 @@ export default function NewItemDialog({dialog,actions}){
 
   return <DialogShell
     title={dialog.title||'新增'}
-    maxWidth={kind==='case'?960:760}
+    maxWidth={kind==='case'&&domain.projects.length?960:760}
     scroll="outside"
     footer={<>
       <DialogButton onPress={actions.closeDialog}>取消</DialogButton>
@@ -172,7 +181,7 @@ export default function NewItemDialog({dialog,actions}){
       {kind==='folder'?<>
         <div style={{display:'grid',gap:7}}>
           <PathCascader projects={domain.projects} value={parentKey} onChange={setParentKey}
-            depth="dir" allowRoot rootLabel="项目库根目录"/>
+            depth="dir" allowRoot rootLabel="项目库"/>
         </div>
 
         <div className="ni-loc">
@@ -186,7 +195,7 @@ export default function NewItemDialog({dialog,actions}){
           <Label>{folderKind?FOLDER_NAME_LABEL[folderKind]:'名称'}</Label>
           <Input placeholder={folderKind==='project'?'例如：测试用例项目':'例如：测试用例目录'} isDisabled={!folderKind} autoFocus/>
         </TextField>
-      </>:<>
+      </>:domain.projects.length?<>
         <div style={{display:'grid',gap:7}}>
           <PathCascader projects={domain.projects} value={pathKey} onChange={setPathKey}/>
         </div>
@@ -197,6 +206,21 @@ export default function NewItemDialog({dialog,actions}){
         </TextField>}
 
         <div className="ni-loc">将新增到：<b>{caseLocation}</b></div>
+      </>:<>
+        {/* 无任何项目：给出空状态引导，避免出现大片空白的选择区 */}
+        <div className="ni-empty">
+          <div className="ni-empty-icon"><IconFolder size={28}/></div>
+          <div className="ni-empty-title">还没有可用项目</div>
+          <div className="ni-empty-desc">用例文件需要归属到项目下，先创建一个项目即可开始新增用例。</div>
+          <div className="ni-empty-form">
+            <Input value={emptyPrjName} onChange={value=>setEmptyPrjName(typeof value==='string'?value:value?.target?.value||'')} placeholder="例如：测试用例项目" aria-label="项目名称" autoFocus
+              onKeyDown={e=>{ if(e.key==='Enter'){ e.preventDefault(); createProjectAndContinue(); } }}/>
+            <DialogButton variant="primary" onPress={createProjectAndContinue}>新建项目</DialogButton>
+          </div>
+          <div className="ni-empty-alt">
+            或者切换到「<button type="button" className="ni-empty-link" onClick={()=>setKind('folder')}>新建项目</button>」页签创建
+          </div>
+        </div>
       </>}
     </div>
   </DialogShell>;

@@ -61,9 +61,20 @@ export default function ImportDialog({dialog,actions}){
   const hasStructure=hasNested||dirs.length>0;
   const targetCsvCount=targetRel?csvs.filter(x=>x.rel.startsWith(targetRel+'/')).length:0;
 
+  // 无项目时，从拖入路径推断根目录 → 作为自动创建的项目名预览
+  const noProject=!domain.projects.length;
+  const inferredProjNames=React.useMemo(()=>{
+    if(!noProject) return [];
+    const allRels=items.map(x=>x.rel).concat(dirs);
+    const firsts=allRels.map(r=>String(r).split('/')[0]).filter(Boolean);
+    return [...new Set(firsts)];
+  },[items,dirs,noProject]);
+
   React.useEffect(()=>{
+    // 无项目时强制走目录结构模式（自动推断项目名）
+    if(noProject){ setMode('structure'); return; }
     setMode(prev=>prev==='target'?prev:(hasStructure?'structure':'flat'));
-  },[hasStructure]);
+  },[hasStructure,noProject]);
 
   // 选中的导入目录失效（文件被移除/清空）时，自动退回按完整层级导入
   React.useEffect(()=>{
@@ -201,9 +212,12 @@ export default function ImportDialog({dialog,actions}){
   const runImport=async()=>{
     // 允许只导入文件夹结构（含空文件夹），不再强制要求 CSV
     if(!csvs.length&&!dirs.length){ actions.toast('请先选择或拖入文件 / 文件夹','warning'); return; }
-    if(!project){ actions.toast('请选择归属项目','warning'); return; }
-    // 平铺导入必须落在所选项目内，避免级联器还停在旧项目上
-    if(mode==='flat'&&(!dir||dir.prid!==project.id)){ actions.toast('请在多级选择器中指定导入目录','warning'); return; }
+    // 有项目时需要选归属；无项目时让 importFolderInto 自动推断项目名
+    if(domain.projects.length>0){
+      if(!project){ actions.toast('请选择归属项目','warning'); return; }
+      // 平铺导入必须落在所选项目内，避免级联器还停在旧项目上
+      if(mode==='flat'&&(!dir||dir.prid!==project.id)){ actions.toast('请在多级选择器中指定导入目录','warning'); return; }
+    }
     setBusy(true);
     try{
       if(mode==='target'){
@@ -217,7 +231,7 @@ export default function ImportDialog({dialog,actions}){
           const parentLen=Math.max(0,tSegs.length-1);   // 相对「目标的父级」取路径，使目标文件夹自身成为项目下的目录
           const subDirs=dirs.filter(d=>d===target||d.startsWith(target+'/'))
             .map(d=>d.split('/').slice(parentLen).join('/'));
-          const result=await actions.importDirsAsFolders(subDirs.length?subDirs:[tSegs[tSegs.length-1]],project.name);
+          const result=await actions.importDirsAsFolders(subDirs.length?subDirs:[tSegs[tSegs.length-1]],project?.name);
           if(result&&result.error){ actions.toast(result.error,'warning'); return; }
           actions.showImportResult(result);
           return;
@@ -234,7 +248,7 @@ export default function ImportDialog({dialog,actions}){
         };
         actions.closeAllDialogs();
         const result=await actions.importByRelPaths(
-          picked.map(x=>Object.assign(x.file,{__relPath:x.rel})),project.name,mapRel);
+          picked.map(x=>Object.assign(x.file,{__relPath:x.rel})),project?.name,mapRel);
         if(result&&result.error){ actions.toast(result.error,'warning'); return; }
         actions.showImportResult(result);
         return;
@@ -242,7 +256,7 @@ export default function ImportDialog({dialog,actions}){
       if(mode==='structure'){
         actions.closeAllDialogs();
         const result=await actions.importFolderInto(
-          csvs.map(x=>Object.assign(x.file,{__relPath:x.rel})),project.name,dirs);
+          csvs.map(x=>Object.assign(x.file,{__relPath:x.rel})),project?.name,dirs);
         if(result&&result.error){ actions.toast(result.error,'warning'); return; }
         actions.showImportResult(result);
         return;
@@ -351,14 +365,22 @@ export default function ImportDialog({dialog,actions}){
                 <b>保持目录结构</b>
                 <span>{hasStructure?'按 目录 / 子目录 层级还原（空文件夹也会创建）':'需拖入文件夹后才可用'}</span>
               </button>
-              <button type="button" className={'imp-tab'+(mode==='flat'?' active':'')} onClick={()=>setMode('flat')}>
+              <button type="button" className={'imp-tab'+(mode==='flat'?' active':'')} disabled={noProject}
+                onClick={()=>setMode('flat')}>
                 <b>导入到指定目录</b>
-                <span>所有文件平铺到所选目录</span>
+                <span>{noProject?'需先创建项目后可用':'所有文件平铺到所选目录'}</span>
               </button>
             </div>}
         </div>
 
-        {mode==='flat'?<div style={{display:'grid',gap:12}}>
+        {noProject?<>
+          <div className="imp-autoproj">
+            <b>将自动创建 {inferredProjNames.length} 个项目</b>
+            <div className="imp-autoproj-list">
+              {inferredProjNames.map((n,i)=><span key={i} className="imp-autoproj-chip">{n}</span>)}
+            </div>
+          </div>
+        </>:mode==='flat'?<div style={{display:'grid',gap:12}}>
           <div style={{display:'grid',gap:6}}>
             <div className="imp-label">归属项目（切换项目时，下方目录同步切换）</div>
             <Select selectedKey={projId} onSelectionChange={changeProject} isDisabled={!domain.projects.length}>
@@ -381,16 +403,16 @@ export default function ImportDialog({dialog,actions}){
             {domain.projects.map(p=><ListBoxItem key={p.id} id={p.id}>{p.name}</ListBoxItem>)}
           </SelectField>
         </div>}
-        {!domain.projects.length&&<div className="imp-tip">暂无项目，请先在目录面板中新建项目。</div>}
-
         {mode==='flat'&&csvs.length===1&&<TextField value={fileName} onChange={setFileName}>
           <Label>文件名（不含 .csv）</Label>
           <Input placeholder="导入后以此名称创建用例文件"/>
         </TextField>}
 
-        {mode==='structure'&&<div className="imp-tip">
-          将按文件夹层级导入到「{project?project.name:'所选项目'}」：识别为 目录 / 子目录 / 用例文件；拖入的文件夹（含空文件夹）都会被创建，同名文件将被覆盖。
-        </div>}
+        {mode==='structure'&&(noProject
+          ? <div className="imp-tip">将按文件夹层级导入到 <b>{inferredProjNames.join('、')}</b>，每个根目录独立成为一个项目。</div>
+          : <div className="imp-tip">
+              将按文件夹层级导入到「{project?project.name:'所选项目'}」：识别为 目录 / 子目录 / 用例文件；拖入的文件夹（含空文件夹）都会被创建，同名文件将被覆盖。
+            </div>)}
         {mode==='target'&&<div className="imp-tip">
           仅导入「{targetRel}」目录下的 {targetCsvCount} 个用例文件：该文件夹会成为项目「{project?project.name:'所选项目'}」下的一个目录，
           其下的子目录 → 子目录，用例文件 → 用例文件（层级超过两层时按文件的直接上级归并）。

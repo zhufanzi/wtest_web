@@ -1,5 +1,8 @@
 import React from 'react';
 import { Button, Chip, Label, ListBoxItem, ProgressBar } from '@heroui/react';
+import { Line } from '@ant-design/charts';
+import emptyData from '../../assets/empty-data.png';
+import emptyTestcase from '../../assets/empty-testcase.png';
 import { useApp } from '../../app/AppProvider.jsx';
 import { collectProjectCards, collectBoard, collectOverviewStats, collectRecentFiles } from '../../app/selectors.js';
 import SelectField from '../dialogs/SelectField.jsx';
@@ -74,7 +77,7 @@ function BoardGroup({ group, idx, query, scope, onJump, onScope, onSelectPlatfor
   let items = group.items;
   if (q && !groupHit) items = items.filter(it => it.title.toLowerCase().includes(q));
   if (q && !groupHit && items.length === 0) return null;
-  const shown = expanded ? items : items.slice(0, 5);
+  const shown = expanded ? items : items.slice(0, 10);
   const rest = items.length - shown.length;
   return (
     <div className="ov-board-group">
@@ -100,7 +103,7 @@ function TaskBoard({ groups, query, scope, onJump, onScope, onSelectPlatform }) 
       </div>
       <div className="ov-board-body">
         {groups.length === 0
-          ? <div className="ov-empty">没有匹配的条目</div>
+          ? <div className="ov-empty"><img src={emptyTestcase} alt=""/>没有匹配的条目</div>
           : groups.map((g, i) => <BoardGroup key={g.key} group={g} idx={i} query={query} scope={scope}
               onJump={onJump} onScope={onScope} onSelectPlatform={onSelectPlatform} />)}
       </div>
@@ -332,7 +335,7 @@ function OrbitDeck({ cards, scope, onScope, query, actions }) {
         onPointerCancel={endDragWrap}
         onKeyDown={onKeyDown}
         tabIndex={0}>
-        {slots.length === 0 && <div className="ov-orbit-empty">没有匹配的项目</div>}
+        {slots.length === 0 && <div className="ov-orbit-empty"><img src={emptyData} alt=""/><span>没有匹配的项目</span></div>}
         <button type="button" className="ov-cf-arrow ov-cf-prev" aria-label="上一张"
           onClick={() => step(-1)}>‹</button>
         <button type="button" className="ov-cf-arrow ov-cf-next" aria-label="下一张"
@@ -367,48 +370,88 @@ function OrbitDeck({ cards, scope, onScope, query, actions }) {
   );
 }
 
-/* ---------- 执行趋势（近 14 天折线图） ---------- */
+/* ---------- 执行趋势（近 7 天折线 + hover tooltip） ---------- */
 function ExecTrendCard() {
   const { domain } = useApp();
-  const data = React.useMemo(() => execDailySeries(14), [domain]);
+  const [days, setDays] = React.useState(7);
+  const [selectedKey, setSelectedKey] = React.useState(null);
+  const data = React.useMemo(() => execDailySeries(days), [domain, days]);
   const total = data.reduce((a, b) => a + b.count, 0);
-  const max = Math.max(1, ...data.map(d => d.count));
-
-  const W = 720, H = 120, padL = 30, padR = 12, padT = 14, padB = 24;
-  const x = i => padL + i * (W - padL - padR) / (data.length - 1);
-  const y = v => padT + (1 - v / max) * (H - padT - padB);
-  const pts = data.map((d, i) => [x(i), y(d.count)]);
-  const line = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
-  const area = line + ` L ${x(data.length - 1).toFixed(1)} ${H - padB} L ${x(0).toFixed(1)} ${H - padB} Z`;
+  const selected = data.find(item => item.key === selectedKey) || data[data.length - 1];
+  const peak = Math.max(0, ...data.map(item => item.count));
+  const [chartHeight,setChartHeight]=React.useState(()=>window.innerHeight<=680?145:window.innerHeight<=780?170:window.innerHeight<=900?200:220);
+  React.useEffect(()=>{
+    const update=()=>setChartHeight(window.innerHeight<=680?145:window.innerHeight<=780?170:window.innerHeight<=900?200:220);
+    window.addEventListener('resize',update);
+    return ()=>window.removeEventListener('resize',update);
+  },[]);
+  const chartData = React.useMemo(() => data.map(item => ({
+    date: item.label,
+    count: item.count,
+  })), [data]);
+  const chartConfig = React.useMemo(() => ({
+    data: chartData,
+    xField: 'date',
+    yField: 'count',
+    smooth: true,
+    height: chartHeight,
+    autoFit: true,
+    padding: [18, 18, 30, 42],
+    color: '#0a7cff',
+    lineStyle: { lineWidth: 2 },
+    point: {
+      size: 3,
+      shape: 'circle',
+      style: { fill: '#fff', stroke: '#0a7cff', lineWidth: 2 },
+    },
+    area: {
+      style: { fill: 'l(270) 0:#0a7cff 1:#0a7cff', fillOpacity: 0.1 },
+    },
+    scale: {
+      y: { min: 0, nice: true, tickCount: 4 },
+    },
+    axis: {
+      x: { title: false, labelAutoRotate: false, labelAutoHide: false },
+      y: { title: false, grid: { line: { style: { stroke: 'rgba(0,0,0,.07)', lineDash: [3, 4] } } } },
+    },
+    tooltip: {
+      title: 'date',
+      items: [{ channel: 'y', name: '执行次数' }],
+    },
+    interaction: { tooltip: { marker: true } },
+  }), [chartData, chartHeight]);
 
   return (
     <section className="ov-card ov-trend">
-      <div className="ov-panel-head">
-        <span className="ov-panel-title">执行趋势</span>
-        <span className="ov-panel-sub">近 14 天 · 共 {total} 次执行</span>
+      <div className="ov-trend-head">
+        <div>
+          <span className="ov-panel-title">执行趋势</span>
+          <span className="ov-panel-sub">近 {days} 天 · 共 {total} 次执行</span>
+        </div>
+        <div className="ov-trend-range" role="group" aria-label="趋势时间范围">
+          {[7, 14, 30].map(value => (
+            <button key={value} type="button" className={days === value ? 'active' : ''}
+              aria-pressed={days === value} onClick={() => { setDays(value); setSelectedKey(null); }}>
+              {value}天
+            </button>
+          ))}
+        </div>
       </div>
-      <div className="ov-trend-body">
-        {total === 0
-          ? <div className="ov-empty">执行用例后这里会记录每天的执行次数</div>
-          : <svg className="ov-trend-svg" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`近 14 天执行趋势，共 ${total} 次`}>
-              {/* 横向参考线 + Y 轴刻度 */}
-              {[0, max].map(v => (
-                <g key={v}>
-                  <line x1={padL} x2={W - padR} y1={y(v)} y2={y(v)} stroke="rgba(0,0,0,.07)" strokeDasharray="3 4" />
-                  <text x={padL - 6} y={y(v) + 3.5} textAnchor="end" className="ov-trend-axis">{v}</text>
-                </g>
-              ))}
-              <path d={area} fill="rgba(10,124,255,.12)" />
-              <path d={line} fill="none" stroke="#0a7cff" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
-              {data.map((d, i) => (
-                <g key={d.key}>
-                  {d.count > 0 && <circle cx={x(i)} cy={y(d.count)} r="3" fill="#0a7cff" />}
-                  {(i % 2 === 0 || i === data.length - 1) &&
-                    <text x={x(i)} y={H - 7} textAnchor="middle" className="ov-trend-axis">{d.label}</text>}
-                  {d.count > 0 && <text x={x(i)} y={y(d.count) - 7} textAnchor="middle" className="ov-trend-val">{d.count}</text>}
-                </g>
-              ))}
-            </svg>}
+      <div className="ov-trend-summary" aria-live="polite">
+        <strong>{selected?.count || 0}</strong><span>次执行</span>
+        <span className="ov-trend-summary-date">{selected?.label || '暂无日期'}</span>
+        <span className="ov-trend-summary-total">日均 {(total / days).toFixed(1)} 次 · 峰值 {peak} 次</span>
+      </div>
+      <div className="ov-trend-body" aria-label={`近 ${days} 天执行趋势，共 ${total} 次`}>
+        <Line {...chartConfig} onReady={plot => {
+          plot.on('element:click', event => {
+            const datum = event?.data?.data;
+            if (datum?.date) {
+              const item = data.find(entry => entry.label === datum.date);
+              if (item) setSelectedKey(item.key);
+            }
+          });
+        }} />
       </div>
     </section>
   );
@@ -424,7 +467,7 @@ function FocusList({ ov, scopeName, onJump }) {
       </div>
       <div className="ov-bento-body">
         {ov.focus.length === 0
-          ? <div className="ov-empty">🎉 当前范围没有失败或阻塞的用例</div>
+          ? <div className="ov-empty"><img src={emptyData} alt=""/></div>
           : <div className="ov-list">
               {ov.focus.map(it => (
                 <div key={it.caseId} className="ov-focus-item"
@@ -452,7 +495,7 @@ function ModuleDist({ ov, onJump }) {
       </div>
       <div className="ov-bento-body">
         {ov.moduleTop.length === 0
-          ? <div className="ov-empty">暂无用例数据</div>
+          ? <div className="ov-empty"><img src={emptyTestcase} alt=""/>暂无用例数据</div>
           : <div className="ov-list">
               {ov.moduleTop.map(m => (
                 <div key={m.name} className="ov-list-item"
@@ -473,11 +516,10 @@ function RecentFiles({ recent, onJump }) {
     <div className="ov-card">
       <div className="ov-panel-head">
         <span className="ov-panel-title">最近更新文件</span>
-        <span className="ov-panel-sub">{recent.sortedBy === 'mtime' ? '按修改时间' : '本地模式 · 按已执行数'}</span>
       </div>
       <div className="ov-bento-body">
         {recent.files.length === 0
-          ? <div className="ov-empty">暂无用例文件</div>
+          ? <div className="ov-empty"><img src={emptyData} alt=""/>暂无用例文件</div>
           : <div className="ov-list">
               {recent.files.map(f => {
                 const rt = relTime(f.mtime);
@@ -526,16 +568,22 @@ function RatioRow({ label, count, total, color, onClick }) {
 /* ---------- 右：执行进度 + 分布概览（合并单卡，替换原项目详情卡） ---------- */
 function ProgressCard({ card, cards, scope, onScopeChange, onJump }) {
   const canFilter = scope !== 'all';
+  const selectedProject = cards.find(c => c.id === scope);
+  const selectedName = scope === 'all' ? '全部项目' : (selectedProject?.name || '');
+  const displayName = Array.from(selectedName).length > 8
+    ? Array.from(selectedName).slice(0, 8).join('') + '…'
+    : selectedName;
   const st = { '通过': card.passed, '失败': card.failed, '阻塞': card.blocked, '未执行': card.pending };
   return (
     <div className="ov-card ov-progress">
       <div className="ov-panel-head ov-progress-head">
         <span className="ov-panel-title">执行进度<span className="ov-panel-sub">{card.executed} / {card.cases}</span></span>
-        <div className="ov-scope-select" style={{ marginLeft: 'auto' }}>
+        <div className="ov-scope-select" style={{ marginLeft: 'auto' }} title={selectedName}>
           <SelectField label="查看范围" selectedKey={scope} onSelectionChange={k => onScopeChange(String(k))}>
             <ListBoxItem key="all" id="all">全部项目</ListBoxItem>
             {cards.map(c => <ListBoxItem key={c.id} id={c.id}>{c.name}</ListBoxItem>)}
           </SelectField>
+          <span className="ov-scope-value" aria-hidden="true">{displayName}</span>
         </div>
       </div>
       <div className="ov-ring-body">
@@ -617,12 +665,11 @@ export default function StatsPage({ actions }) {
 
   if (!domain.projects.length) {
     return (
-      <div className="ov-page">
+      <div className="ov-page ov-empty-wrap">
         <div className="ov-card ov-empty-page">
-          <div className="ico">🗂</div>
-          <div className="ttl">还没有项目</div>
-          <div className="sub">导入 CSV 用例或在左侧目录中新建项目，首页会自动汇总。<br />导入后即可看到项目看板、进度叠卡与质量建议。</div>
-          <Button size="sm" variant="primary" onPress={() => actions.openImport && actions.openImport()}>导入用例</Button>
+          <img className="ico" src={emptyData} alt="" />
+          <div className="sub">拖入文件夹或点击新增开始管理测试用例</div>
+          {/* <Button size="sm" variant="primary" onPress={() => actions.openNewItem && actions.openNewItem()}>新增项目</Button> */}
         </div>
       </div>
     );
@@ -638,10 +685,8 @@ export default function StatsPage({ actions }) {
         <ProgressCard card={card} cards={cards} scope={scope} onScopeChange={setScope} onJump={actions.jumpProject} />
       </section>
       <Deferred>
-        <ExecTrendCard />
-      </Deferred>
-      <Deferred>
         <section className="ov-bento">
+          <ExecTrendCard />
           <FocusList ov={scopedOv} scopeName={card.name} onJump={actions.jumpProject} />
           <ModuleDist ov={scopedOv} onJump={actions.jumpProject} />
           <RecentFiles recent={recent} onJump={actions.jumpProject} />

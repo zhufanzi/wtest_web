@@ -21,6 +21,22 @@ export default function ImportCSVDialog({dialog,actions}){
   const [fileName,setFileName]=React.useState(defName);
   const project=domain.projects.find(p=>p.id===projId)||null;
 
+  // 新增项目：先在本地记录待创建的项目名，点「确定导入」时才随导入一起创建；取消则不创建
+  const NEW_KEY='__new__';
+  const [pendingNew,setPendingNew]=React.useState('');
+  const [showNewInput,setShowNewInput]=React.useState(false);
+  const [newName,setNewName]=React.useState('');
+  const isNew=projId===NEW_KEY&&!!pendingNew.trim();
+  const DEFAULT_PLATFORM='默认目录';
+
+  const saveNew=()=>{
+    const name=String(newName||'').trim();
+    if(!name){ actions.toast('请输入项目名称','warning'); return; }
+    if(domain.projects.some(p=>p.name===name)){ actions.toast('已存在同名项目，请换一个名称','warning'); return; }
+    setPendingNew(name); setProjId(NEW_KEY); setShowNewInput(false);
+  };
+  const clearNew=()=>{ setPendingNew(''); setNewName(''); setShowNewInput(false); if(projId===NEW_KEY) setProjId(''); };
+
   // 导入目录：多级联选择（项目 → 目录 → 子目录），编码与 PathCascader 一致
   const defaultDirValue=React.useMemo(()=>{
     const sel=ui.currentSel||{};
@@ -41,6 +57,12 @@ export default function ImportCSVDialog({dialog,actions}){
 
   const changeProject=k=>{
     const id=String(k);
+    if(id===NEW_KEY){ // 选择「新增项目」：原地展开名称输入行（已有名称则进入编辑）
+      setNewName(pendingNew); setShowNewInput(true);
+      if(!pendingNew) setProjId('');
+      return;
+    }
+    setPendingNew(''); setShowNewInput(false);
     setProjId(id);
     const pr=domain.projects.find(p=>p.id===id);
     const first=pr&&pr.platforms&&pr.platforms[0];
@@ -64,18 +86,23 @@ export default function ImportCSVDialog({dialog,actions}){
   },[dirValue,domain.projects]);
 
   const submit=async()=>{
-    if(!project){ actions.toast('请选择归属项目','warning'); return; }
-    if(!dir||dir.prid!==project.id){ actions.toast('请在多级选择器中指定导入目录','warning'); return; }
-    const targetFiles=dir.v?(dir.v.files||[]):dir.p?(dir.p.files||[]):(project.files||[]);
+    if(projId===NEW_KEY){
+      if(!pendingNew.trim()){ actions.toast('请先输入并保存新项目名称','warning'); return; }
+      if(domain.projects.some(p=>p.name===pendingNew)){ actions.toast('已存在同名项目，请换一个名称','warning'); return; }
+    }else{
+      if(!project){ actions.toast('请选择归属项目','warning'); return; }
+      if(!dir||dir.prid!==project.id){ actions.toast('请在多级选择器中指定导入目录','warning'); return; }
+    }
+    const targetFiles=isNew?[]:(dir.v?(dir.v.files||[]):dir.p?(dir.p.files||[]):(project.files||[]));
     const names=single?[String(fileName||'').trim()||defName]:csvs.map(f=>f.name.replace(/\.csv$/i,''));
     const dups=names.filter(n=>targetFiles.some(x=>x.name===n));
     const proceed=async()=>{
       actions.closeAllDialogs();
       const result=await actions.importFiles({
         csvs,contents,
-        projectName:project.name,
-        platformName:dir.p?dir.p.name:'',
-        versionName:dir.v?dir.v.name:'',
+        projectName:isNew?pendingNew:project.name,
+        platformName:isNew?DEFAULT_PLATFORM:(dir.p?dir.p.name:''),
+        versionName:isNew?'':(dir.v?dir.v.name:''),
         fileNames:names,
       });
       actions.showImportResult(result);
@@ -98,22 +125,35 @@ export default function ImportCSVDialog({dialog,actions}){
     <div style={{display:'grid',gap:14,padding:'2px 0'}}>
       <div style={{display:'grid',gap:6}}>
         <div className="imp-label">归属项目</div>
-        <Select selectedKey={projId} onSelectionChange={changeProject} isDisabled={!domain.projects.length}>
+        <Select selectedKey={projId} onSelectionChange={changeProject}>
           <Select.Trigger><Select.Value/><Select.Indicator/></Select.Trigger>
           <Select.Popover>
             <ListBox>
               {domain.projects.map(p=><ListBoxItem key={p.id} id={p.id}>{p.name}</ListBoxItem>)}
+              <ListBoxItem key={NEW_KEY} id={NEW_KEY}>{pendingNew?`${pendingNew}（新建）`:'＋ 新增项目'}</ListBoxItem>
             </ListBox>
           </Select.Popover>
         </Select>
+        {showNewInput&&<div style={{display:'flex',gap:8,alignItems:'center'}}>
+          <Input value={newName} onChange={setNewName} placeholder="输入新项目名称" style={{flex:1}}
+            onKeyDown={e=>{ if(e.key==='Enter'){ e.preventDefault(); saveNew(); } }}/>
+          <DialogButton variant="primary" onPress={saveNew}>保存</DialogButton>
+          <DialogButton onPress={()=>setShowNewInput(false)}>取消</DialogButton>
+        </div>}
+        {projId===NEW_KEY&&pendingNew&&!showNewInput&&<div className="imp-tip">
+          将创建新项目「<b>{pendingNew}</b>」，导入后可在左侧树中编辑　<DialogButton onPress={clearNew} title="清除待创建的项目名称">清除</DialogButton>
+        </div>}
+        {!domain.projects.length&&!isNew&&<div className="imp-tip">暂无项目，可选择「＋ 新增项目」直接创建。</div>}
       </div>
-      {!domain.projects.length&&<div className="imp-tip">暂无项目，请先在左侧树中新建项目。</div>}
 
-      <div style={{display:'grid',gap:6}}>
+      {isNew?<div style={{display:'grid',gap:6}}>
+        <div className="imp-label">导入目录</div>
+        <div className="imp-tip">新项目将自动创建目录：<b>{pendingNew} / {DEFAULT_PLATFORM}</b></div>
+      </div>:<div style={{display:'grid',gap:6}}>
         <div className="imp-label">导入目录（逐级选择：项目 → 目录 → 子目录，可停在项目根级）</div>
         <PathCascader projects={domain.projects} value={dirValue} onChange={setDirValue} depth="dir" allowProjectRoot/>
         <div className="imp-tip">将导入到：<b>{dir?dir.path:'—'}</b></div>
-      </div>
+      </div>}
 
       {single&&<TextField value={fileName} onChange={setFileName}>
         <Label>文件名字</Label>

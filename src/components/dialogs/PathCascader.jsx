@@ -12,7 +12,7 @@ import { IconProject, IconFolder, IconDoc, IconHome } from '../common/Icons.jsx'
  * props:
  *   depth='file'（默认）  项目 → 目录 → 子目录 → CSV 文件
  *   depth='dir'           项目 → 目录 → 子目录（不出现 CSV 文件行/第四列）
- *   allowRoot             第一列顶部增加「项目库根目录」行（value 为空串）
+ *   allowRoot             第一列顶部增加「项目库」行（value 为空串）
  *   rootLabel             根目录行的文案
  *   allowProjectRoot      目录模式下，第二列增加「项目根级（不放入目录）」行（value=pr:<prid>）
  */
@@ -43,7 +43,7 @@ function Row({icon,label,active,hasChild,onClick,title,kind}){
 
 function Empty({text}){ return <div className="pc-empty">{text}</div>; }
 
-export default function PathCascader({projects,value,onChange,depth='file',allowRoot=false,rootLabel='项目库根目录',allowProjectRoot=false}){
+export default function PathCascader({projects,value,onChange,depth='file',allowRoot=false,rootLabel='项目库',allowProjectRoot=false}){
   const cur=React.useMemo(()=>parse(value),[value]);
   const dirMode=depth==='dir';
   const pr=projects.find(p=>p.id===cur.prid)||null;

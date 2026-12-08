@@ -358,7 +358,7 @@ export default function Sidebar({actions}){
     const handle=e.currentTarget;
     let lastW=startW, raf=0, pendingW=0;
     const move=ev=>{
-      pendingW=Math.max(220,Math.min(620,startW+ev.clientX-startX));
+      pendingW=Math.max(170,Math.min(620,startW+ev.clientX-startX));
       if(!raf) raf=requestAnimationFrame(()=>{
         raf=0; lastW=pendingW;
         if(el) el.style.width=lastW+'px';
@@ -395,8 +395,8 @@ export default function Sidebar({actions}){
   const sel=ui.currentSel;
 
   return <aside ref={asideRef}
-    className={'sidebar sb2'+(collapsed?' is-collapsed':'')+(resizing?' resizing':'')}
-    style={{width:collapsed?56:width}}>
+    className={'sidebar sb2'+(resizing?' resizing':'')}
+    style={{width}}>
 
     {/* 折叠态：图标导航栏（mini rail） */}
     <div className="sb-rail">
@@ -414,7 +414,7 @@ export default function Sidebar({actions}){
     </div>
 
     {/* 展开态面板（折叠时 display:none 保留 DOM，不卸载） */}
-    {treeMounted&&<div className="sb-panel">
+    {<div className="sb-panel">
     {/* 品牌区：对应设计图左上角的 Logo + 平台名 */}
     <div className="sb-brand">
       <div className="sb-logo"><img src={logoUrl} alt="测试用例管理平台"/></div>

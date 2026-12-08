@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useMemo, useReducer, useRe
 import { domainReducer, uiReducer, createInitialDomain, createInitialUI } from './reducers.js';
 import { save, load } from '../lib/persist.js';
 import { loadServer } from '../lib/api.js';
+import { useAuth } from './AuthProvider.jsx';
 import { LS } from '../lib/constants.js';
 
 const AppCtx = createContext(null);
@@ -18,6 +19,9 @@ const DialogApiCtx = createContext(null);
 const DialogsCtx = createContext(null);
 const ToastApiCtx = createContext(null);
 const ToastCtx = createContext(null);
+/* 导入进度：独立于 dialog/toast，全屏遮罩阻塞操作直到完成 */
+const ImportProgressApiCtx = createContext(null);
+const ImportProgressCtx = createContext(null);
 /* ---------- 折叠状态：按 key 精确订阅的外部 store ----------
  * 背景：折叠状态原在 ui.collapsed（ui 整体挂在 AppCtx 上），任何折叠变化都会让
  * 订阅 AppCtx 的所有组件重渲 → 侧栏整棵树重建。实测 4x CPU 降速下展开/收起
@@ -72,7 +76,7 @@ export { collapseStore };
 function readSidebarState(){
   try{
     const s=JSON.parse(localStorage.getItem(LS.side)||'null');
-    if(s&&typeof s==='object') return {width:s.w||330,collapsed:!!s.collapsed};
+    if(s&&typeof s==='object') return {width:Math.max(170,Math.min(620,s.w||330)),collapsed:false};
   }catch(e){}
   return {width:330,collapsed:false};
 }
@@ -90,8 +94,8 @@ const sidebarStore=(()=>{
   return {
     get:()=>state,
     subscribe(fn){ listeners.add(fn); return ()=>{ listeners.delete(fn); }; },
-    toggle:()=>commit({collapsed:!state.collapsed}),
-    setWidth:w=>commit({width:w}),
+    toggle:()=>{},
+    setWidth:w=>commit({width:Math.max(170,Math.min(620,w)),collapsed:false}),
   };
 })();
 export { sidebarStore };
@@ -103,8 +107,11 @@ export const useDialogApi = () => useContext(DialogApiCtx);
 export const useDialogs = () => useContext(DialogsCtx) || [];
 export const useToastApi = () => useContext(ToastApiCtx);
 export const useToast = () => useContext(ToastCtx);
+export const useImportProgressApi = () => useContext(ImportProgressApiCtx);
+export const useImportProgress = () => useContext(ImportProgressCtx);
 
 export function AppProvider({ children }){
+  const { isAuthenticated } = useAuth();
   const [domain,domainDispatch] = useReducer(domainReducer,undefined,createInitialDomain);
   const [ui,uiDispatch] = useReducer(uiReducer,undefined,createInitialUI);
   const [ready,setReady] = useState(false);
@@ -112,25 +119,29 @@ export function AppProvider({ children }){
 
   const [dialogs,setDialogs] = useState([]);
   const [toast,setToast] = useState(null);
+  const [importProgress,setImportProgress] = useState(null);   // null | { phase, percent, message }
   const dialogsRef = useRef(dialogs); dialogsRef.current = dialogs;
 
+  // 登录状态变化时（首次登录 / 退出后重新登录 / 切换账号）重新拉取该账号的服务端数据
   useEffect(()=>{
+    if(!isAuthenticated){ setReady(true); return; }
     let cancelled=false;
+    setReady(false);
     (async()=>{
       try{
         const s=await loadServer();
         if(!cancelled){ setUseServer(true); domainDispatch({type:'SET_STATE',state:s}); }
       }catch(e){
-        // 401 未登录：正常等待用户登录，不加载数据
+        // 401：token 已过期，AuthProvider 会显示登录页
         if(e && e.authRequired){
-          // 什么都不做，等待 AuthProvider 拦截显示登录页
+          // 等待用户重新登录
         } else if(!cancelled){
           setUseServer(false); domainDispatch({type:'SET_STATE',state:load()});
         }
       }finally{ if(!cancelled) setReady(true); }
     })();
     return ()=>{cancelled=true;};
-  },[]);
+  },[isAuthenticated]);
 
   useEffect(()=>{ if(!useServer) save(domain); },[domain,useServer]);
   // 折叠状态：store 是运行时真源，ui.collapsed 仅作为持久化载体。
@@ -160,6 +171,13 @@ export function AppProvider({ children }){
     clear:()=>setToast(null),
   }),[]);
 
+  const importProgressApi=useMemo(()=>({
+    set:p=>setImportProgress(p),
+    start:(message='准备中…')=>setImportProgress({phase:0,percent:0,message}),
+    update:(phase,percent,message)=>setImportProgress(prev=>prev?{...prev,phase,percent,message}:{phase,percent,message}),
+    finish:()=>setImportProgress(null),
+  }),[]);
+
   const value=useMemo(()=>({domain,domainDispatch,ui,uiDispatch,ready,useServer,setUseServer}),
     [domain,ui,ready,useServer]);
 
@@ -167,7 +185,13 @@ export function AppProvider({ children }){
     <DialogApiCtx.Provider value={dialogApi}>
       <DialogsCtx.Provider value={dialogs}>
         <ToastApiCtx.Provider value={toastApi}>
-          <ToastCtx.Provider value={toast}>{children}</ToastCtx.Provider>
+          <ToastCtx.Provider value={toast}>
+            <ImportProgressApiCtx.Provider value={importProgressApi}>
+              <ImportProgressCtx.Provider value={importProgress}>
+                {children}
+              </ImportProgressCtx.Provider>
+            </ImportProgressApiCtx.Provider>
+          </ToastCtx.Provider>
         </ToastApiCtx.Provider>
       </DialogsCtx.Provider>
     </DialogApiCtx.Provider>

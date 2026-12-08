@@ -33,11 +33,11 @@ export default function TrashDialog({dialog,actions}){
     });
   };
 
-  const label=e=>e.kind==='node'?((NODE_TYPE[e.type]||'节点')+'：'+(e.name||'')):(e.name||KIND_LABEL[e.kind]||'条目');
+  const label=e=>e.name||KIND_LABEL[e.kind]||'条目';
 
   return <DialogShell title="回收站" maxWidth={620} className="trash-dialog"
     footer={<>
-      <span className="trash-hint">删除的用例与目录会保留最近 50 条</span>
+      <span className="trash-hint">删除的用例与目录会保留最近 10 条</span>
       <Button size="sm" variant="ghost" isDisabled={!list.length} onPress={clear}>清空回收站</Button>
       <Button size="sm" variant="secondary" onPress={actions.closeDialog}>关闭</Button>
     </>}>

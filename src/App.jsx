@@ -1,12 +1,14 @@
 import React from 'react';
 import {
-  Alert, Button, Chip, Select, ListBox, ListBoxItem,
+  Alert, Button, Chip, Input, Select, ListBox, ListBoxItem,
 } from '@heroui/react';
-import { AppProvider, useApp, useToast, sidebarStore } from './app/AppProvider.jsx';
+import { AppProvider, useApp, useToast, useImportProgress } from './app/AppProvider.jsx';
 import { AuthProvider, useAuth } from './app/AuthProvider.jsx';
 import { useActions } from './hooks/useActions.js';
 import { selectView, selName } from './app/selectors.js';
 import { STATUS_OPTS } from './lib/constants.js';
+import { collectCases } from './lib/model.js';
+import { padNo, readTextSmart } from './lib/csv.js';
 import Sidebar from './components/layout/Sidebar.jsx';
 import FilterBar from './components/layout/FilterBar.jsx';
 import CaseTable from './components/table/CaseTable.jsx';
@@ -15,6 +17,7 @@ import DialogHost from './components/dialogs/DialogHost.jsx';
 import LoginPage from './components/auth/LoginPage.jsx';
 import { filesFromDrop } from './lib/dropFiles.js';
 import { IconImport, IconExport, IconSearch } from './components/common/Icons.jsx';
+import { PriorityBadge, StatusBadge } from './components/common/Badges.jsx';
 
 function dragHasFiles(e){
   const dt=e.dataTransfer; if(!dt)return false;
@@ -41,27 +44,101 @@ function ToastView({actions}){
   </div>;
 }
 
+/* ---------- 导入进度遮罩：全屏阻塞直到 finishProgress ---------- */
+function ImportProgressView(){
+  const prog=useImportProgress();
+  if(!prog)return null;
+  const pct=Math.max(0,Math.min(100,prog.percent||0));
+  return <div className="ip-overlay">
+    <div className="ip-card" role="status" aria-live="polite">
+      <div className="ip-spinner" aria-hidden="true">
+        <svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="18" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeDasharray="80 180"/></svg>
+      </div>
+      <div className="ip-title">正在导入，请稍后<span className="ip-dots"><span>.</span><span>.</span><span>.</span></span></div>
+      <div className="ip-sub" role="status">{prog.message||'处理中…'}</div>
+      <div className="ip-bar"><div className="ip-bar-fill" style={{width:pct+'%'}}/></div>
+      <div className="ip-pct">{pct}%</div>
+    </div>
+  </div>;
+}
+
 function AppInner(){
   const {domain,ui,uiDispatch,ready,useServer}=useApp();
   const { user, isAuthenticated, logout } = useAuth();
   const actions=useActions();
   const actionsRef=React.useRef(actions); actionsRef.current=actions;
   const [dragOver,setDragOver]=React.useState(false);
+  const [userMenuOpen,setUserMenuOpen]=React.useState(false);
+  const userAreaRef=React.useRef(null);
   const [batchStatus,setBatchStatus]=React.useState('通过');
-  // 首页总览不消费 view，跳过全量过滤（8335 条 × 每次筛选变化）；低配机器首屏能省下一个长任务。
+  // 原地全局搜索状态
+  const [gopen,setGopen]=React.useState(false);
+  const [gclosing,setGclosing]=React.useState(false);
+  const [gq,setGq]=React.useState('');
+  const gInputRef=React.useRef(null);
+  const gBoxRef=React.useRef(null);
+
+  // 全局搜索结果（原地展开时复用）
+  const MAX_G=100;
+  const gresults=React.useMemo(()=>{
+    const kw=gq.trim().toLowerCase();
+    if(!kw) return [];
+    const rows=collectCases(domain,{type:'all'});
+    const out=[];
+    for(const x of rows){
+      const c=x.c;
+      const hay=(c.name+' '+c.steps+' '+c.expected+' '+c.module+' '+c.scenario+' '+(c.req||'')+' '+(c.no||'')).toLowerCase();
+      if(hay.includes(kw)){ out.push(x); if(out.length>=MAX_G) break; }
+    }
+    return out;
+  },[domain,gq]);
+
+  const openSearch=React.useCallback(()=>{ setGclosing(false); setGopen(true); setTimeout(()=>gInputRef.current&&gInputRef.current.focus(),180); },[]);
+  const closeSearch=React.useCallback(()=>{ setGclosing(true); },[]);
+  // 保留输入框直到退场动画完成；重新打开或卸载时取消待关闭计时。
+  React.useEffect(()=>{
+    if(!gclosing)return;
+    const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const timer=setTimeout(()=>{ setGopen(false); setGclosing(false); setGq(''); },reducedMotion?0:220);
+    return ()=>clearTimeout(timer);
+  },[gclosing]);
+
+  // 用户菜单点击外部或按 ESC 关闭
+  React.useEffect(()=>{
+    if(!userMenuOpen)return;
+    const onPointerDown=e=>{
+      if(userAreaRef.current&&!userAreaRef.current.contains(e.target)) setUserMenuOpen(false);
+    };
+    const onKeyDown=e=>{ if(e.key==='Escape') setUserMenuOpen(false); };
+    window.addEventListener('mousedown',onPointerDown);
+    window.addEventListener('keydown',onKeyDown);
+    return ()=>{
+      window.removeEventListener('mousedown',onPointerDown);
+      window.removeEventListener('keydown',onKeyDown);
+    };
+  },[userMenuOpen]);
+
+  // Ctrl/Cmd+K 原地展开搜索；ESC 关闭；点击外部关闭
+  React.useEffect(()=>{
+    const onKey=e=>{
+      if((e.ctrlKey||e.metaKey)&&(e.key==='k'||e.key==='K')){ e.preventDefault(); openSearch(); }
+      else if(e.key==='Escape'&&gopen){ e.preventDefault(); closeSearch(); }
+    };
+    const onClick=e=>{
+      if(!gopen)return;
+      if(gBoxRef.current&&!gBoxRef.current.contains(e.target)) closeSearch();
+    };
+    window.addEventListener('keydown',onKey);
+    window.addEventListener('mousedown',onClick);
+    return ()=>{
+      window.removeEventListener('keydown',onKey);
+      window.removeEventListener('mousedown',onClick);
+    };
+  },[gopen,openSearch,closeSearch]);
   const view=React.useMemo(
     ()=>ui.currentSel.type==='all'?[]:selectView(domain,ui),
     // 只依赖真正影响结果集的字段：翻页、勾选、开关弹窗等不应重建全量视图
     [domain,ui.currentSel,ui.search,ui.priFilter,ui.stFilter,ui.sort]);
-
-  // Ctrl/Cmd+K 打开全局搜索
-  React.useEffect(()=>{
-    const onKey=e=>{
-      if((e.ctrlKey||e.metaKey)&&(e.key==='k'||e.key==='K')){ e.preventDefault(); actionsRef.current.openGlobalSearch(); }
-    };
-    window.addEventListener('keydown',onKey);
-    return ()=>window.removeEventListener('keydown',onKey);
-  },[]);
 
   React.useEffect(()=>{
     // 弹窗内自带拖拽处理：此时不显示全屏「松开即可导入」遮罩，避免关窗后残留
@@ -72,11 +149,36 @@ function AppInner(){
       if(inDialog()){ setDragOver(false); return; }
       if(!dragHasFiles(e))return;
       e.preventDefault(); setDragOver(false);
+      const filesArr=Array.from(e.dataTransfer.files||[]);
+      const jsonFiles=filesArr.filter(f=>/\.json$/i.test(f.name));
+      const csvFiles=filesArr.filter(f=>/\.csv$/i.test(f.name));
       const items=e.dataTransfer&&e.dataTransfer.items?Array.from(e.dataTransfer.items):[];
       const hasFolder=items.some(it=>it.webkitGetAsEntry&&it.webkitGetAsEntry()&&it.webkitGetAsEntry().isDirectory);
+
+      // 1) 有 JSON 备份文件 → 恢复（支持同时混 CSV/文件夹，JSON 先处理）
+      if(jsonFiles.length){
+        const jf=jsonFiles[0];   // 多 JSON 时取第一个，避免歧义
+        readTextSmart(jf,text=>{
+          if(!text){ actionsRef.current.toast('读取备份文件失败','danger'); return; }
+          const run=()=>{ actionsRef.current.doRestore(text); };
+          actionsRef.current.confirm('恢复备份','将用「'+jf.name+'」的内容覆盖当前全部项目与用例，此操作不可撤销。确定继续？',run);
+        });
+        // 若同时还有 CSV 或文件夹，也一并处理
+        if(hasFolder){
+          try{
+            const {files,dirs}=await filesFromDrop(e.dataTransfer);
+            // 去掉已经处理过的 JSON
+            const nonJson=files.filter(f=>!/\.json$/i.test(f.name));
+            if(nonJson.length||dirs.length) actionsRef.current.openImportWith({files:nonJson,dirs});
+          }catch(err){ actionsRef.current.toast('读取拖入文件夹失败：'+(err&&err.message||err),'danger'); }
+        }else if(csvFiles.length){
+          actionsRef.current.importCSVs(csvFiles);
+        }
+        return;
+      }
+
+      // 2) 有文件夹 → 走递归读取
       if(hasFolder){
-        // 文件夹必须走 entries 递归读取：dataTransfer.files 对目录来说是空的，
-        // 直接拿会得到空列表，误报「未找到 CSV 文件」（空文件夹也会被拒）。
         try{
           const {files,dirs}=await filesFromDrop(e.dataTransfer);
           actionsRef.current.openImportWith({files,dirs});
@@ -118,22 +220,61 @@ function AppInner(){
       <Sidebar actions={actions}/>
       <main className="main">
         <header className="page-head">
-          <button type="button" className="ph-burger" aria-label="收起或展开侧栏" title="收起 / 展开侧栏"
-            onClick={()=>sidebarStore.toggle()}>
-            <span/><span/><span/>
-          </button>
           <div className="ph-title-wrap">
             <h1 className="ph-title">{crumbTitle}</h1>
           </div>
           <div className="ph-acts">
             {showTable&&<Chip size="sm" variant="soft">{view.length} 条 · 已执行 {executed}</Chip>}
-            {!useServer&&<Chip size="sm" color="warning" variant="soft">本地模式</Chip>}
-            <Button size="sm" variant="primary" onPress={actions.openGlobalSearch} title="全局搜索（Ctrl+K）"><IconSearch size={14}/> 搜索</Button>
+            {/* 原地展开搜索：按钮 → 输入框 → 下拉结果 */}
+            <div className={'ph-gsearch'+(gopen?' open':'')+(gclosing?' closing':'')} ref={gBoxRef}>
+              {!gopen
+                ? <Button size="sm" variant="primary" onPress={openSearch} title="全局搜索（Ctrl+K）"><IconSearch size={18}/> 搜索</Button>
+                : <>
+                    <div className="ph-gsearch-input">
+                      <IconSearch size={18}/>
+                      <input ref={gInputRef} size="sm" autoFocus
+                        placeholder="请输入想要搜索的内容"
+                        value={gq} onChange={e=>setGq(e.target.value)}
+                        onKeyDown={e=>{ if(e.key==='Enter'&&gresults.length){ actionsRef.current.jumpToSearchResult({prid:gresults[0].prid,pid:gresults[0].pid,vid:gresults[0].vid,fid:gresults[0].fid},gq.trim()); closeSearch(); }}}/>
+                      <button type="button" className="ph-gsearch-close" onClick={()=>{ setGq(''); gInputRef.current&&gInputRef.current.focus(); }} title="清空搜索内容" aria-label="清空搜索内容">✕</button>
+                    </div>
+                    {gq.trim()&&<div className="ph-gsearch-results">
+                      {!gresults.length&&<div className="ph-gsearch-empty">没有匹配的用例</div>}
+                      {gresults.map(x=>{
+                        const c=x.c;
+                        return <div key={x.prid+'|'+(x.pid||'')+'|'+(x.vid||'')+'|'+x.fid+'|'+c.id}
+                          className="ph-gsearch-item" onClick={()=>{ actionsRef.current.jumpToSearchResult({prid:x.prid,pid:x.pid,vid:x.vid,fid:x.fid},gq.trim()); closeSearch(); }}>
+                          <span className="gsearch-no">{padNo(c.no)}</span>
+                          <PriorityBadge priority={c.priority}/>
+                          <StatusBadge status={c.status}/>
+                          <span className="gsearch-name">{c.name}</span>
+                          {c.module&&<Chip size="sm" variant="soft">{c.module}</Chip>}
+                          {c.scenario&&<Chip size="sm" variant="soft" color="accent">{c.scenario}</Chip>}
+                        </div>;
+                      })}
+                    </div>}
+                  </>}
+            </div>
             <Button size="sm" variant="primary" onPress={actions.openImport}><IconImport size={14}/> 导入</Button>
             <Button size="sm" variant="tertiary" onPress={actions.openExport}><IconExport size={14}/> 导出</Button>
-            <div className="ph-user-area">
-              <Chip size="sm" variant="soft" color="primary" className="ph-user-chip">👤 {user?.username}</Chip>
-              <Button size="sm" variant="ghost" onPress={logout}>退出</Button>
+            <div className="ph-user-area" ref={userAreaRef}>
+              <button type="button" className="ph-user-trigger" aria-haspopup="menu" aria-expanded={userMenuOpen}
+                onClick={()=>setUserMenuOpen(open=>!open)}>
+                <span className="ph-user-avatar" aria-hidden="true">{user?.avatar ? <img src={user.avatar} alt=""/> : (user?.display_name||user?.username||'?').slice(0,1).toUpperCase()}</span>
+                <span className="ph-user-name">{user?.display_name||user?.username}</span>
+                <span className="ph-user-chevron" aria-hidden="true">▾</span>
+              </button>
+              {userMenuOpen&&<div className="ph-user-menu" role="menu">
+                <div className="ph-user-menu-name">{user?.display_name||user?.username}</div>
+                <button type="button" role="menuitem" className="ph-user-menu-item" onClick={()=>{setUserMenuOpen(false);actions.openDialog({kind:'profile'});}}>个人信息</button>
+                <button type="button" role="menuitem" className="ph-user-menu-item" onClick={()=>{setUserMenuOpen(false);actions.openDialog({kind:'apiKey'});}}>我的 API</button>
+                <button type="button" role="menuitem" className="ph-user-menu-item" onClick={()=>{setUserMenuOpen(false);actions.openDialog({kind:'password'});}}>修改密码</button>
+                <div className="ph-user-menu-divider"/>
+                <button type="button" role="menuitem" className="ph-user-logout" onClick={()=>{
+                  setUserMenuOpen(false);
+                  actions.confirm('退出登录','确定要退出当前账号吗？',logout);
+                }}>退出登录</button>
+              </div>}
             </div>
           </div>
         </header>
@@ -178,6 +319,7 @@ function AppInner(){
     </div>}
     <ToastView actions={actions}/>
     <DialogHost actions={actions}/>
+    <ImportProgressView/>
   </div>;
 }
 

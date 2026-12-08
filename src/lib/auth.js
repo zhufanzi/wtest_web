@@ -99,7 +99,49 @@ export async function apiLogout() {
   clearAuth();
 }
 
+/** 更新个人资料，登录账号保持不变。 */
+export async function apiUpdateProfile(profile) {
+  return accountRequest('/api/auth/profile', 'PUT', profile);
+}
+
+/** 修改密码；服务端验证旧密码并撤销所有会话。 */
+export async function apiChangePassword(passwords) {
+  return accountRequest('/api/auth/password', 'POST', passwords);
+}
+
+async function accountRequest(path, method, body) {
+  const res = await fetch(api(path), {
+    method,
+    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || (res.status === 404 ? '当前服务尚未更新，请部署账户接口后重试' : '操作失败，请稍后重试'));
+  return data;
+}
+
 /** 获取当前用户信息 */
+export async function apiGetKey() {
+  const res = await fetch(api('/api/auth/api-key'), { headers: authHeaders() });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || '获取 API 信息失败');
+  return data;
+}
+
+export async function apiCreateKey() {
+  const res = await fetch(api('/api/auth/api-key'), { method: 'POST', headers: authHeaders() });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || '生成 API 密钥失败');
+  return data;
+}
+
+export async function apiRevokeKey() {
+  const res = await fetch(api('/api/auth/api-key'), { method: 'DELETE', headers: authHeaders() });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || '撤销 API 密钥失败');
+  return data;
+}
+
 export async function apiMe() {
   const res = await fetch(api('/api/auth/me'), {
     headers: authHeaders(),

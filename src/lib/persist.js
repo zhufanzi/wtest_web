@@ -1,16 +1,23 @@
 import { LS } from './constants.js';
 import { ensureCaseNos } from './csv.js';
 import { eachProjectFile, nid, normalizeFolders } from './model.js';
+import { getUsername } from './auth.js';
+
+/* localStorage key 按登录账号区分：不同账号在同一个浏览器里也互不可见 */
+function userKey(base){
+  const u = getUsername();
+  return base + '::' + (u || 'local');
+}
 
 export function normalizeAllNos(state){ normalizeFolders(state); state.projects.forEach(pr=>eachProjectFile(pr,f=>ensureCaseNos(f.cases))); }
 export function save(state){
-  try{ localStorage.setItem(LS.state, JSON.stringify(state)); }
+  try{ localStorage.setItem(userKey(LS.state), JSON.stringify(state)); }
   catch(e){ console.warn("本地保存失败（数据过大），建议使用「备份JSON」导出：",e); }
 }
 export function load(){
   const res={_uid:1,projects:[]};
   try{
-    const s=localStorage.getItem(LS.state);
+    const s=localStorage.getItem(userKey(LS.state));
     if(s){
       const o=JSON.parse(s);
       if(o&&Array.isArray(o.projects)){ Object.assign(res,o); if(!res._uid)res._uid=1; }
@@ -39,14 +46,18 @@ export function restoreJSONText(text,state){
 
 /* ---------- 回收站 ----------
  * 删除（用例 / 批量用例 / 树节点）时把快照存进 localStorage，可恢复。
- * 只保留最近 50 条；单条过大（如整个大项目）写入失败时返回 false，
+ * 只保留最近 10 条；单条过大（如整个大项目）写入失败时返回 false，
  * 调用方据此提示用户「已直接删除、无法恢复」。 */
-const TRASH_MAX=50;
+const TRASH_MAX=10;
 export function trashLoad(){
-  try{ const l=JSON.parse(localStorage.getItem(LS.trash)); return Array.isArray(l)?l:[]; }catch(e){ return []; }
+  try{
+    const l=JSON.parse(localStorage.getItem(userKey(LS.trash)));
+    if(!Array.isArray(l)) return [];
+    return l.length>TRASH_MAX ? l.slice(0,TRASH_MAX) : l;   // 存量超限时也只保留最近 10 条
+  }catch(e){ return []; }
 }
 function trashSave(list){
-  try{ localStorage.setItem(LS.trash,JSON.stringify(list)); return true; }
+  try{ localStorage.setItem(userKey(LS.trash),JSON.stringify(list)); return true; }
   catch(e){ console.warn('回收站写入失败（数据过大）',e); return false; }
 }
 export function trashAdd(entry){
@@ -69,16 +80,16 @@ function dayKey(d){ const p=n=>String(n).padStart(2,'0'); return d.getFullYear()
 export function bumpExecDaily(n){
   if(!(n>0)) return;
   try{
-    const obj=JSON.parse(localStorage.getItem(LS.execdaily)||'{}')||{};
+    const obj=JSON.parse(localStorage.getItem(userKey(LS.execdaily))||'{}')||{};
     const k=dayKey(new Date());
     obj[k]=(obj[k]||0)+n;
     const cutoff=Date.now()-90*86400e3;
     Object.keys(obj).forEach(k2=>{ if(new Date(k2.slice(0,4)+'-'+k2.slice(4,6)+'-'+k2.slice(6)).getTime()<cutoff) delete obj[k2]; });
-    localStorage.setItem(LS.execdaily,JSON.stringify(obj));
+    localStorage.setItem(userKey(LS.execdaily),JSON.stringify(obj));
   }catch(e){ console.warn('写入执行记录失败',e); }
 }
 export function readExecDaily(){
-  try{ const o=JSON.parse(localStorage.getItem(LS.execdaily)||'{}'); return o&&typeof o==='object'?o:{}; }catch(e){ return {}; }
+  try{ const o=JSON.parse(localStorage.getItem(userKey(LS.execdaily))||'{}'); return o&&typeof o==='object'?o:{}; }catch(e){ return {}; }
 }
 // 近 n 天（含今天）的 [{key,label,count}]
 export function execDailySeries(n=14){
