@@ -140,7 +140,7 @@ function CaseTable({view,actions,ui}){
           </span>}
         </Table.Column>)}
       </Table.Header>
-      <Table.Body renderEmptyState={()=><div className="ct-empty"><img src={emptyTestcase} alt=""/><span>无匹配用例</span></div>}>
+      <Table.Body renderEmptyState={()=><div className="ct-empty"><img src={emptyTestcase} alt=""/></div>}>
         {pageItems.map(x=><BodyRow key={rowKey(x)} x={x} vis={vis} widths={widths} actions={actions}/>)}
       </Table.Body>
       </Table.Content>
