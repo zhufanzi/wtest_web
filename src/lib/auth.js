@@ -10,7 +10,7 @@ const LS_AUTH = {
 
 // API 地址前缀：使用生产自定义域名
 const DEFAULT_BASE = 'https://api.wtest.online';
-const API_BASE = (import.meta.env.VITE_API_BASE || DEFAULT_BASE).replace(/\/+$/, '');
+const API_BASE = (import.meta.env?.VITE_API_BASE || DEFAULT_BASE).replace(/\/+$/, '');
 const api = (path) => API_BASE + path;
 
 /** 获取存储的 token */

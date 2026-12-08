@@ -97,7 +97,7 @@ export default function ApiKeyDialog({ actions }) {
   return <DialogShell title="我的 API" maxWidth={500}
     footer={<Button size="sm" variant="ghost" onPress={actions.closeDialog}>关闭</Button>}>
     <div className="api-key-form" ref={contentRef}>
-      <p className="account-hint">用于自动上传用例。密钥永久有效，可在此查看和重复复制，请妥善保管。</p>
+      <p className="account-hint">用于自动上传用例。密钥永久有效，可在此查看和重复复制，请妥善保管。密钥以明文保存在数据库中，数据库泄露可能导致密钥泄露。</p>
       <div className="api-rules-download"><p>将当前规则文档和API密钥发送给生成测试用例的 Agent，即可在 Agent 生成用例后快速上传到平台。</p><Button size="sm" variant="secondary" onPress={downloadRules}>下载规则文档</Button></div>
       {busy && !info && !newKey ? <p className="account-hint">读取中…</p> : info ? <>
         <div className="api-key-status">

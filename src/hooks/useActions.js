@@ -632,14 +632,16 @@ export function useActions(){
             const vSegs=version?String(version).split('/').filter(Boolean).map(encSeg):[];
             mk.push([encSeg(pn),encSeg(platform)].concat(vSegs).join('/'));
           });
-          await Promise.all([...new Set(mk)].map(r=>apiMkdir(r).catch(()=>{})));
+          for(const rel of new Set(mk)){
+            if(!await apiMkdir(rel)) throw new Error('服务端创建目录失败');
+          }
         }
         reportPct(1,22,'上传文件到服务端…');
-        await apiImportFiles(payload);
+        if(payload.length) await apiImportFiles(payload);
         reportPct(1,35,'同步服务端数据…');
         state=await loadServer(); domainDispatch({type:'SET_STATE',state}); serverOK=true;
       }
-      catch(e){ console.warn('服务端导入失败，回退本地',e); }
+      catch(e){ throw new Error(`服务端导入未确认，请核对平台文件后重试：${e.message||'网络连接失败'}`); }
     }
     if(!serverOK){
       reportPct(2,42,'创建目录结构…');
@@ -694,7 +696,7 @@ export function useActions(){
       diffs.push({rel:sn.rel,display,...diffCases(sn.oldCases,f?f.cases:[])});
     });
     const extra=dirSpecs.length?('，'+dirSpecs.length+' 个文件夹'):'';
-    const summary=summaryText+'：'+payload.length+' 个文件'+extra+(serverOK?'已写入 testdata 目录，原始文件未改动。':'已导入（本地模式）。');
+    const summary=summaryText+'：'+payload.length+' 个文件'+extra+(serverOK?'已保存到平台。':'已导入（本地模式，未上传到平台）。');
     reportPct(3,100,'导入完成');
     return {diffs,summary,newCount:payload.length-diffs.length};
     }finally{
