@@ -22,7 +22,7 @@
 ## 1. 上传接口
 
 ```text
-POST https://wlw.wlu0211.workers.dev/api/import
+POST https://api.wtest.online/api/import
 ```
 
 请求头：
@@ -33,6 +33,8 @@ X-API-Key: 用户的 API 密钥
 ```
 
 接口接收 JSON，不使用 `multipart/form-data`。
+
+此生产入口通过自定义域名访问现有 Worker，仍使用同一个数据库和身份校验。不要回退到 `workers.dev` 地址，也不要使用未确认归属的第三方转发地址。若此域名仍无法连接，保留 CSV 并报告网络失败；只有收到业务接口的 `{"ok":true}` 才算上传成功。
 
 ## 2. API 密钥获取方式
 
@@ -119,7 +121,7 @@ async function uploadCases({
     .join("/");
 
   const response = await fetch(
-    "https://wlw.wlu0211.workers.dev/api/import",
+    "https://api.wtest.online/api/import",
     {
       method: "POST",
       headers: {
@@ -156,7 +158,7 @@ async function uploadCases({
 ## 6. curl 调用示例
 
 ```bash
-curl -X POST "https://wlw.wlu0211.workers.dev/api/import" \
+curl -X POST "https://api.wtest.online/api/import" \
   -H "Content-Type: application/json" \
   -H "X-API-Key: tcmp_你的API密钥" \
   --data-binary '{

@@ -1,8 +1,8 @@
 import { normalizeFolders } from './model.js';
 import { getToken } from './auth.js';
 
-// API 地址前缀：统一指向 Cloudflare Worker（绕开 Vite proxy 可能的超时/DNS 问题）
-const DEFAULT_BASE = 'https://wlw.wlu0211.workers.dev';
+// API 地址前缀：使用生产自定义域名，避免依赖 workers.dev 入口
+const DEFAULT_BASE = 'https://api.wtest.online';
 const API_BASE = (import.meta.env.VITE_API_BASE || DEFAULT_BASE).replace(/\/+$/, '');
 const api = (path) => API_BASE + path;
 

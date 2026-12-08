@@ -1,8 +1,8 @@
-﻿import { defineConfig } from 'vite';
+import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
-const API_BASE = process.env.VITE_API_BASE || 'https://wlw.wlu0211.workers.dev';
+const API_BASE = process.env.VITE_API_BASE || 'https://api.wtest.online';
 const proxy = { '/api': { target: API_BASE, changeOrigin: true, secure: true } };
 
 export default defineConfig({

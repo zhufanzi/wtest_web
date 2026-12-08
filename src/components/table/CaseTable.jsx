@@ -5,7 +5,7 @@ import { rowKey } from '../../lib/model.js';
 import { padNo } from '../../lib/csv.js';
 import { PriorityBadge, StatusBadge } from '../common/Badges.jsx';
 import { IconEdit, IconDelete, IconExecute } from '../common/Icons.jsx';
-import emptyTestcase from '../../assets/empty-testcase.png';
+import emptyTestcase from '../../assets/empty-testcase-table.svg';
 
 // 各列最小可读宽度（px）：宽度不足时优先保证这些列，超出容器则横向滚动
 const MIN_W = {0:32,1:38,2:46,3:54,4:100,5:68,6:62,7:62,8:62,9:80,10:100,11:100,12:56,13:72};
@@ -75,6 +75,7 @@ function CaseTable({view,actions,ui}){
   const selected=new Set(pageKeys.filter(k=>ui.selectedCases.has(k)));
   const vis=COL_NAMES.map((name,i)=>({i,name})).filter(c=>c.i>0&&!ui.hiddenCols.has(c.i));
   const sort=ui.sort;
+  const hasFilters=!!((ui.search||'').trim()||ui.priFilter!=='all'||ui.stFilter!=='all');
 
   const anchorRef=React.useRef(null);
   const [avail,setAvail]=React.useState(0);
@@ -108,7 +109,8 @@ function CaseTable({view,actions,ui}){
 
   const cell=(x,i)=>cellOf(x,i,actions);
 
-  return <Table variant="primary" className="case-table">
+  return <Table variant="primary" className={'case-table'+(!pageItems.length?' case-table--empty':'')}
+    style={{'--ct-viewport-width':avail?`${avail}px`:'100%'}}>
     <Table.ScrollContainer>
       {/* 宽度锚点放进滚动容器：量的是滚动视口 clientWidth（不含滚动条），
           否则按根节点宽度分配列宽会比可视区多出滚动条宽度，触发多余横向滚动条 */}
@@ -140,7 +142,13 @@ function CaseTable({view,actions,ui}){
           </span>}
         </Table.Column>)}
       </Table.Header>
-      <Table.Body renderEmptyState={()=><div className="ct-empty"><img src={emptyTestcase} alt=""/></div>}>
+      <Table.Body renderEmptyState={()=><div className="ct-empty">
+        <img className="ct-empty-illustration" src={emptyTestcase} width="264" height="196" alt="" aria-hidden="true" draggable={false}/>
+        <div className="ct-empty-copy">
+          <p className="ct-empty-title">{hasFilters?'未找到匹配的测试用例':'暂无测试用例'}</p>
+          <p className="ct-empty-description">{hasFilters?'试试调整搜索关键词，或点击「重置」清除筛选条件':'点击右上角「导入」，或将 CSV 文件拖入页面，开始管理测试用例'}</p>
+        </div>
+      </div>}>
         {pageItems.map(x=><BodyRow key={rowKey(x)} x={x} vis={vis} widths={widths} actions={actions}/>)}
       </Table.Body>
       </Table.Content>
@@ -158,5 +166,8 @@ export default React.memo(CaseTable, (a,b)=>
   a.ui.colW===b.ui.colW &&
   a.ui.hiddenCols===b.ui.hiddenCols &&
   a.ui.sort===b.ui.sort &&
+  a.ui.search===b.ui.search &&
+  a.ui.priFilter===b.ui.priFilter &&
+  a.ui.stFilter===b.ui.stFilter &&
   a.ui.selectedCases===b.ui.selectedCases
 );

@@ -8,8 +8,8 @@ const LS_AUTH = {
   expires: 'tc_auth_expires',
 };
 
-// API 地址前缀（统一指向 Cloudflare Worker，绕开 Vite proxy 超时问题）
-const DEFAULT_BASE = 'https://wlw.wlu0211.workers.dev';
+// API 地址前缀：使用生产自定义域名
+const DEFAULT_BASE = 'https://api.wtest.online';
 const API_BASE = (import.meta.env.VITE_API_BASE || DEFAULT_BASE).replace(/\/+$/, '');
 const api = (path) => API_BASE + path;
 
