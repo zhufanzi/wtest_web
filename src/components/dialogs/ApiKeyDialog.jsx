@@ -24,7 +24,7 @@ export default function ApiKeyDialog({ actions }) {
   const create = async () => {
     setConfirmRegenerate(false);
     setBusy(true); setError('');
-    try { const data = await apiCreateKey(); setInfo({ prefix: data.prefix, created_at: data.created_at }); setNewKey(data.api_key); setCopied(false); }
+    try { const data = await apiCreateKey(); setInfo({ key: data.api_key, prefix: data.prefix, created_at: data.created_at }); setNewKey(data.api_key); setCopied(false); setCurrentCopied(false); }
     catch (e) { setError(e.message || '生成失败'); }
     finally { setBusy(false); }
   };
