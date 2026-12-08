@@ -16,7 +16,12 @@ test('import requires both HTTP success and explicit business confirmation', asy
 });
 
 test('import uses the session when no API key is supplied', async t => {
-  t.mock.property(globalThis, 'localStorage', localStorage);
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { value: localStorage, configurable: true });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else delete globalThis.localStorage;
+  });
   t.mock.method(globalThis, 'fetch', async () => new Response('{"ok":true}'));
   assert.equal(await apiImportFiles(files), true);
   assert.equal(globalThis.fetch.mock.calls[0].arguments[1].headers.Authorization, 'Bearer test-session');

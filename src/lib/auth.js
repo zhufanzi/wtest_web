@@ -60,30 +60,52 @@ export function authHeaders(headers = {}) {
 
 // ========== API 接口 ==========
 
+async function credentialsRequest(path, username, password) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    let res;
+    try {
+      res = await fetch(api(path), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+        signal: controller.signal,
+        redirect: 'error',
+      });
+    } catch {
+      throw new Error(controller.signal.aborted
+        ? '登录服务连接超时，请检查网络或联系管理员确认域名配置'
+        : `无法连接认证服务（${API_BASE}），请检查网络或联系管理员确认域名配置`);
+    }
+    let data;
+    try { data = await res.json(); }
+    catch {
+      throw new Error(controller.signal.aborted
+        ? '登录服务连接超时，请检查网络或联系管理员确认域名配置'
+        : `认证服务返回异常（HTTP ${res.status}），请联系管理员检查服务状态`);
+    }
+    if (!res.ok) throw new Error(typeof data?.error === 'string' ? data.error : `认证服务请求失败（HTTP ${res.status}）`);
+    if (data?.ok !== true || typeof data.token !== 'string' || !data.token.trim()
+      || typeof data.username !== 'string' || !data.username.trim()
+      || !Number.isFinite(data.expires_at) || data.expires_at <= Date.now()) {
+      throw new Error('认证服务未返回有效登录凭据，请联系管理员检查服务状态');
+    }
+    saveAuth(data);
+    return data;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 /** 登录 */
 export async function apiLogin(username, password) {
-  const res = await fetch(api('/api/auth/login'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password }),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || '登录失败');
-  saveAuth(data);
-  return data;
+  return credentialsRequest('/api/auth/login', username, password);
 }
 
 /** 注册 */
 export async function apiRegister(username, password) {
-  const res = await fetch(api('/api/auth/register'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password }),
-  });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || '注册失败');
-  saveAuth(data);
-  return data;
+  return credentialsRequest('/api/auth/register', username, password);
 }
 
 /** 登出 */

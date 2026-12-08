@@ -699,6 +699,8 @@ export function useActions(){
     const summary=summaryText+'：'+payload.length+' 个文件'+extra+(serverOK?'已保存到平台。':'已导入（本地模式，未上传到平台）。');
     reportPct(3,100,'导入完成');
     return {diffs,summary,newCount:payload.length-diffs.length};
+    }catch(e){
+      return {error:e.message||'导入失败，请核对平台文件后重试'};
     }finally{
       if(!silentProgress) finishProgress();
     }
@@ -715,8 +717,9 @@ export function useActions(){
 
   const showImportResult=useCallback((result)=>{
     if(!result)return;
+    if(result.error){ toast(result.error,'danger'); return; }
     openDialog({kind:'importResult',title:result.diffs&&result.diffs.length?'导入覆盖对比':'导入完成',result});
-  },[openDialog]);
+  },[openDialog,toast]);
 
   // 统一入口：打开导入面板（可预置拖入的文件 / 文件夹）
   const openImport=useCallback(()=>openDialog({kind:'import',title:'导入'}),[openDialog]);
@@ -840,6 +843,7 @@ export function useActions(){
       const dirSpecs=(allDirSpecs.find(x=>x.projName===projName)||{}).dirSpecs||[];
       emitPct(50+Math.round((gi+1)/Math.max(totalGroups,1)*45),'导入项目 '+projName+'…');
       const r=await applyImportPayload(payload,'文件夹导入完成',true,{dirs:dirSpecs,projectName:projName,noStartProgress:true});
+      if(r?.error){ finishProgress(); return r; }
       if(r) results.push({...r, projName});
       gi++;
     }
