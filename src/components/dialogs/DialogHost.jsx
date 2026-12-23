@@ -13,6 +13,7 @@ import ImportResultDialog from './ImportResultDialog.jsx';
 import ExecutionModal from './ExecutionModal.jsx';
 import TrashDialog from './TrashDialog.jsx';
 import MoveCasesDialog from './MoveCasesDialog.jsx';
+import EditFileDialog from './EditFileDialog.jsx';
 import GlobalSearchDialog from './GlobalSearchDialog.jsx';
 import AccountDialog from './AccountDialog.jsx';
 import ApiKeyDialog from './ApiKeyDialog.jsx';
@@ -44,6 +45,7 @@ export default function DialogHost({actions}){
     case 'execution': return <ExecutionModal key={d.id} dialog={d} actions={actions}/>;
     case 'trash': return <TrashDialog key={d.id} dialog={d} actions={actions}/>;
     case 'moveCases': return <MoveCasesDialog key={d.id} dialog={d} actions={actions}/>;
+    case 'editFile': return <EditFileDialog key={d.id} dialog={d} actions={actions}/>;
     case 'globalSearch': return <GlobalSearchDialog key={d.id} dialog={d} actions={actions}/>;
     default: return null;
   }

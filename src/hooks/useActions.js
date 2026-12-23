@@ -14,6 +14,43 @@ import { backupJSON,restoreJSONText,trashLoad,trashAdd,trashRemove,trashClear,bu
 import { exportView,exportProjects,safeFileName } from '../lib/exportZip.js';
 import { selectView,selName } from '../app/selectors.js';
 
+// 重命名节点：沿路径做「结构共享」克隆，返回新的 domain（未受影响的分支保持原引用）。
+// 背景：侧栏行/表格行用 React.memo 缓存，原地改 node.name 引用不变 → memo 命中导致名称不刷新；
+// 这里改出新对象引用，使对应节点及其祖先重新渲染，保存后名称立即刷新。
+function buildRenamed(state,type,prid,pid,vid,fid,newName){
+  const projects=(state.projects||[]).map(pr=>{
+    if(pr.id!==prid) return pr;
+    if(type==='project') return {...pr,name:newName};
+    const pr2={...pr};
+    if(pid==null){
+      pr2.files=(pr.files||[]).map(f=>f.id===fid?{...f,name:newName}:f);
+      return pr2;
+    }
+    pr2.platforms=(pr.platforms||[]).map(p=>{
+      if(p.id!==pid) return p;
+      if(type==='platform') return {...p,name:newName};
+      const p2={...p};
+      if(vid==null){
+        p2.files=(p.files||[]).map(f=>f.id===fid?{...f,name:newName}:f);
+        return p2;
+      }
+      const segs=String(vid).split('/');
+      const cloneChain=(arr,depth)=>(arr||[]).map(node=>{
+        if(node.id!==segs[depth]) return node;
+        if(depth===segs.length-1){
+          if(type==='version') return {...node,name:newName};
+          return {...node,files:(node.files||[]).map(f=>f.id===fid?{...f,name:newName}:f)};
+        }
+        return {...node,folders:cloneChain(node.folders,depth+1)};
+      });
+      p2.versions=cloneChain(p.versions,0);
+      return p2;
+    });
+    return pr2;
+  });
+  return {...state,projects};
+}
+
 export function useActions(){
   const {domain,domainDispatch,ui,uiDispatch,useServer,setUseServer}=useApp();
   const dialogApi=useDialogApi();
@@ -145,15 +182,9 @@ export function useActions(){
   },[domain,useServer,domainDispatch,selectNode,persistFile]);
 
   const renameNode=useCallback((type,prid,pid,vid,fid,newName)=>{
-    const next={...domain};
-    let node;
-    if(type==='project')node=findProject(next,prid);
-    else if(type==='platform')node=findPlatform(next,prid,pid);
-    else if(type==='version')node=findVersion(next,prid,pid,vid);
-    else node=findFile(next,prid,pid,vid,fid);
-    if(!node||!newName)return;
-    const oldRel=type==='file'?relPathOfFile(next,prid,pid,vid,fid,findFile):relPathOfDir(next,type,prid,pid,vid);
-    node.name=newName;
+    if(!newName) return;
+    const oldRel=type==='file'?relPathOfFile(domain,prid,pid,vid,fid,findFile):relPathOfDir(domain,type,prid,pid,vid);
+    const next=buildRenamed(domain,type,prid,pid,vid,fid,newName);
     const newRel=type==='file'?relPathOfFile(next,prid,pid,vid,fid,findFile):relPathOfDir(next,type,prid,pid,vid);
     domainDispatch({type:'SET_STATE',state:next});
     if(useServer&&oldRel&&newRel&&oldRel!==newRel) apiRename(oldRel,newRel,type!=='file').catch(()=>{});
@@ -404,6 +435,93 @@ export function useActions(){
     return true;
   },[domain,getArr,toast,domainDispatch,uiDispatch,useServer,ui.currentSel,persistOrderOf]);
 
+  // 编辑用例文件：改名 + 可选移动到目标目录（target: {type:'project'|'platform'|'version',prid,pid,vid} 或 null）
+  const editFile=useCallback((src,newName,target)=>{
+    const next={...domain,_uid:domain._uid};
+    const sf=findFile(next,src.prid,src.pid||null,src.vid||null,src.fid);
+    if(!sf){ toast('用例文件不存在','warning'); return {error:'用例文件不存在'}; }
+    const oldRel=relPathOfFile(domain,src.prid,src.pid||null,src.vid||null,src.fid,findFile);
+    const nm=String(newName||'').trim();
+    let toPrid=src.prid,toPid=src.pid||null,toVid=src.vid||null,moved=false;
+    if(target){
+      const same=target.prid===src.prid && (
+        target.type==='project' ? (!src.pid&&!src.vid) :
+        target.type==='platform' ? ((target.pid||null)===(src.pid||null)&&!src.vid) :
+        (target.pid===src.pid&&(target.vid||null)===(src.vid||null)));
+      if(!same){
+        const srcArr=getArr('file',src.prid,src.pid||null,src.vid||null);
+        const si=srcArr?srcArr.findIndex(x=>x.id===src.fid):-1;
+        if(si<0) return {error:'源文件不存在'};
+        let destArr=null;
+        if(target.type==='project'){ const pr=findProject(next,target.prid); destArr=pr?(pr.files||(pr.files=[])):null; }
+        else if(target.type==='platform'){ const pf=findPlatform(next,target.prid,target.pid); destArr=pf?(pf.files||(pf.files=[])):null; }
+        else { const v=findVersion(next,target.prid,target.pid,target.vid); destArr=v?(v.files||(v.files=[])):null; }
+        if(!destArr){ toast('目标目录不存在','warning'); return {error:'目标目录不存在'}; }
+        const finalName=nm||sf.name;
+        if(destArr.some(x=>x.name===finalName)){ toast('目标位置已存在同名文件','warning'); return {error:'已存在同名文件'}; }
+        const item2={...srcArr.splice(si,1)[0]}; if(nm) item2.name=nm;
+        destArr.push(item2);
+        moved=true;
+        toPrid=target.prid; toPid=target.type==='project'?null:(target.pid||null); toVid=target.type==='version'?(target.vid||null):null;
+      }
+    }
+    if(!moved&&nm){
+      const srcArr=getArr('file',src.prid,src.pid||null,src.vid||null);
+      const si=srcArr?srcArr.findIndex(x=>x.id===src.fid):-1;
+      if(si>=0) srcArr[si]={...srcArr[si],name:nm};   // 新对象引用，保证名称刷新
+    }
+    const newRel=relPathOfFile(next,toPrid,toPid,toVid,src.fid,findFile);
+    domainDispatch({type:'SET_STATE',state:next});
+    // 用新的 sel 对象触发侧栏各分组重渲染（刷新新的位置/名称）
+    uiDispatch({type:'SET_SEL',sel:{type:'file',prid:toPrid,pid:toPid||null,vid:toVid||null,fid:src.fid}});
+    const keys=['pr:'+toPrid]; if(toPid)keys.push('p:'+toPid); if(toVid)keys.push('v:'+toVid);
+    uiDispatch({type:'EXPAND_NODES',keys});
+    if(useServer&&oldRel&&newRel&&oldRel!==newRel){
+      (async()=>{
+        try{
+          const parent=newRel.split('/').slice(0,-1).join('/');
+          if(parent) await apiMkdir(parent).catch(()=>{});
+          await apiRename(oldRel,newRel,false);
+          if(moved) await moveFileAssets(sf,oldRel,newRel);
+        }catch(e){ console.warn('调整用例文件失败',e); }
+      })();
+    }
+    toast(moved?'用例文件已移动':'用例文件已保存','success');
+    return {ok:true};
+  },[domain,getArr,toast,domainDispatch,uiDispatch,useServer,moveFileAssets]);
+
+  // 编辑用例：更新字段 + 可选移动到目标用例文件（targetLoc 为空或与源相同 → 仅更新）
+  const editCase=useCallback((source,targetLoc,patches)=>{
+    const next={...domain,_uid:domain._uid};
+    const sf=findFile(next,source.prid,source.pid||null,source.vid||null,source.fid);
+    if(!sf){ toast('用例所在文件不存在','warning'); return false; }
+    const cid=patches&&patches.id;
+    const i=sf.cases.findIndex(c=>c.id===cid);
+    if(i<0){ toast('用例不存在','warning'); return false; }
+    const same=!targetLoc||(targetLoc.prid===source.prid&&(targetLoc.pid||null)===(source.pid||null)&&(targetLoc.vid||null)===(source.vid||null)&&targetLoc.fid===source.fid);
+    if(same){
+      sf.cases[i]={...sf.cases[i],...patches};
+      ensureCaseNos(sf.cases);
+      domainDispatch({type:'SET_STATE',state:next});
+      if(useServer) persistFile(sf,source.prid,source.pid||null,source.vid||null,source.fid);
+      toast('用例已保存','success');
+      return true;
+    }
+    const tf=findFile(next,targetLoc.prid,targetLoc.pid||null,targetLoc.vid||null,targetLoc.fid);
+    if(!tf){ toast('目标用例文件不存在','warning'); return false; }
+    const moved={...sf.cases[i],...patches};
+    sf.cases.splice(i,1);
+    tf.cases.push(moved);
+    ensureCaseNos(sf.cases); ensureCaseNos(tf.cases);
+    domainDispatch({type:'SET_STATE',state:next});
+    if(useServer){
+      persistFile(sf,source.prid,source.pid||null,source.vid||null,source.fid);
+      persistFile(tf,targetLoc.prid,targetLoc.pid||null,targetLoc.vid||null,targetLoc.fid);
+    }
+    toast('用例已保存并移动到目标文件','success');
+    return true;
+  },[domain,useServer,domainDispatch,persistFile,toast]);
+
   // horiz=true 时按横向中点判断插入位置（顶部 tab 拖拽用）
   const onDrop=useCallback((e,target,horiz=false)=>{
     const src=ui.dragNode; uiDispatch({type:'SET_DRAG',node:null});
@@ -449,9 +567,9 @@ export function useActions(){
       prompt('重命名','新名称',name,n=>renameNode('platform',sel.prid,sel.pid,null,null,n)); return; }
     if(sel.type==='version'){ const v=findVersion(domain,sel.prid,sel.pid,sel.vid); if(!v)return; name=v.name;
       prompt('重命名','新名称',name,n=>renameNode('version',sel.prid,sel.pid,sel.vid,null,n)); return; }
-    if(sel.type==='file'){ const f=findFile(domain,sel.prid,sel.pid||null,sel.vid||null,sel.fid); if(!f)return; name=f.name;
-      prompt('重命名','新名称',name,n=>renameNode('file',sel.prid,sel.pid||null,sel.vid||null,sel.fid,n)); }
-  },[ui.currentSel,domain,prompt,renameNode]);
+    if(sel.type==='file'){ const f=findFile(domain,sel.prid,sel.pid||null,sel.vid||null,sel.fid); if(!f)return;
+      openDialog({kind:'editFile',title:'编辑用例文件',file:{prid:sel.prid,pid:sel.pid||null,vid:sel.vid||null,fid:sel.fid,name:f.name}}); return; }
+  },[ui.currentSel,domain,prompt,renameNode,openDialog]);
   // 删除：按节点类型给出对应确认文案
   const deleteCurrent=useCallback(()=>{
     const sel=ui.currentSel; const args=selDelArgs(sel); if(!args) return;
@@ -481,23 +599,25 @@ export function useActions(){
 
   const openCaseForm=useCallback((row)=>{
     const editing=!!(row&&row.c&&row.c.id);
+    const loc={prid:row.prid,pid:row.pid||null,vid:row.vid||null,fid:row.fid};
     openDialog({
-      kind:'caseForm',title:editing?'编辑用例':'新增用例',editing,
+      kind:'caseForm',title:editing?'编辑用例':'新增用例',editing,loc,
       case:editing?{...row.c}:{},
-      onSave:(form)=>{
-        if(editing) saveCase(row.prid,row.pid,row.vid,row.fid,{...row.c,...form});
+      onSave:(form,targetLoc)=>{
+        if(editing) editCase(loc,targetLoc,{...row.c,...form});
         else{
           const base=domainRef.current;
           const next={...base,_uid:base._uid};
-          const f=findFile(next,row.prid,row.pid,row.vid,row.fid); if(!f)return;
+          const tgt=targetLoc&&targetLoc.fid?targetLoc:loc;
+          const f=findFile(next,tgt.prid,tgt.pid,tgt.vid,tgt.fid); if(!f)return;
           f.cases.push(toCaseObj(next,form)); ensureCaseNos(f.cases);
           domainDispatch({type:'SET_STATE',state:next});
-          if(useServer) persistFile(f,row.prid,row.pid,row.vid,row.fid);
+          if(useServer) persistFile(f,tgt.prid,tgt.pid,tgt.vid,tgt.fid);
           toast('用例已新增','success');
         }
       },
     });
-  },[openDialog,saveCase,domainDispatch,useServer,persistFile,toast]);
+  },[openDialog,editCase,domainDispatch,useServer,persistFile,toast]);
 
   const deleteCaseNow=useCallback((row)=>{
     if(!row||!row.c)return;
@@ -1191,7 +1311,7 @@ export function useActions(){
     editCurrent,deleteCurrent,canEditCurrent,
     addProject,addPlatform,addVersion,addFolder,addFile,renameNode,deleteNode,
     onDragStart,onDragOver,onDrop,onDragEnd,
-    saveCase,openCaseForm,deleteCase,deleteCaseNow,batchSetStatus,batchDelete,
+    saveCase,openCaseForm,deleteCase,deleteCaseNow,batchSetStatus,batchDelete,editFile,editCase,
     openExecution,saveExec,execAssetRel,uploadExecImage,
     readCSVs,importCSVs,importFolder,importFolderInto,importDirsAsFolders,importFiles,importByRelPaths,applyImportPayload,showImportResult,createImportDir,
     openImport,openImportWith,
