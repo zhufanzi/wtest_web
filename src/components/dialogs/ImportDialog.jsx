@@ -6,6 +6,7 @@ import SelectField from './SelectField.jsx';
 import ImportTree from './ImportTree.jsx';
 import PathCascader from './PathCascader.jsx';
 import { filesFromDrop } from '../../lib/dropFiles.js';
+import { findVersion } from '../../lib/model.js';
 import { readTextSmart } from '../../lib/csv.js';
 
 const CSV_RE=/\.csv$/i;
@@ -27,10 +28,18 @@ export default function ImportDialog({dialog,actions}){
   const [busy,setBusy]=React.useState(false);
   const [mode,setMode]=React.useState('structure');
   const [targetRel,setTargetRel]=React.useState(null);   // 拖入树里选中的文件夹（作为导入目录）
+  const autoPicked=React.useRef(true);   // 新一批拖入内容是否允许「默认勾选根文件夹」
+  // 拖入内容若都位于同一个根文件夹下，取该根作为默认导入目录
+  const allRels=React.useMemo(()=>items.map(x=>x.rel).concat(dirs),[items,dirs]);
+  const singleRoot=React.useMemo(()=>{
+    const roots=Array.from(new Set(allRels.map(r=>String(r).split('/')[0]).filter(Boolean)));
+    return roots.length===1?roots[0]:null;
+  },[allRels]);
 
   const addFiles=React.useCallback((files)=>{
     const arr=Array.from(files||[]);
     if(!arr.length) return;
+    autoPicked.current=true;   // 有新内容拖入 → 允许重新默认勾选根文件夹
     setItems(prev=>{
       const seen=new Set(prev.map(x=>x.rel));
       const next=prev.slice();
@@ -73,19 +82,26 @@ export default function ImportDialog({dialog,actions}){
   React.useEffect(()=>{
     // 无项目时强制走目录结构模式（自动推断项目名）
     if(noProject){ setMode('structure'); return; }
-    setMode(prev=>prev==='target'?prev:(hasStructure?'structure':'flat'));
-  },[hasStructure,noProject]);
+    // 已选中导入目录（含手动选择）→ 保持「导入到选中文件夹」
+    if(targetRel){ setMode('target'); return; }
+    // 默认行为：拖入的是单个文件夹时，自动把它勾选为导入目录
+    if(autoPicked.current&&singleRoot&&hasStructure){
+      setTargetRel(singleRoot); setMode('target'); return;
+    }
+    setMode(hasStructure?'structure':'flat');
+  },[hasStructure,noProject,targetRel,singleRoot]);
 
   // 选中的导入目录失效（文件被移除/清空）时，自动退回按完整层级导入
   React.useEffect(()=>{
     if(!targetRel) return;
-    if(items.some(x=>x.rel.startsWith(targetRel+'/'))) return;
+    if(items.some(x=>x.rel.startsWith(targetRel+'/'))||dirs.some(d=>d===targetRel||d.startsWith(targetRel+'/'))) return;
     setTargetRel(null);
     setMode(hasStructure?'structure':'flat');
-  },[items,targetRel,hasStructure]);
+  },[items,dirs,targetRel,hasStructure]);
 
   // 在拖入树里点选文件夹 → 作为导入目录
   const pickTarget=React.useCallback(rel=>{
+    autoPicked.current=false;   // 用户手动点选 / 取消 → 不再自动默认勾选
     setTargetRel(rel);
     setMode(rel?'target':(hasStructure?'structure':'flat'));
   },[hasStructure]);
@@ -143,10 +159,18 @@ export default function ImportDialog({dialog,actions}){
     const pr=domain.projects.find(x=>x.id===prid);
     if(!pr) return null;
     const p=pid?((pr.platforms||[]).find(x=>x.id===pid)||null):null;
-    const v=(p&&vid)?((p.versions||[]).find(x=>x.id===vid)||null):null;
-    const parts=[pr.name]; if(p) parts.push(p.name); if(v) parts.push(v.name);
-    return {prid,pid,vid,pr,p,v,path:parts.join(' / ')};
-  },[dirValue,domain.projects]);
+    const v=(p&&vid)?findVersion(domain,prid,pid,vid):null;
+    const vNames=[];
+    if(p&&vid){
+      let arr=p.versions||[];
+      for(const s of String(vid).split('/')){
+        const nd=(arr||[]).find(x=>x.id===s); if(!nd) break;
+        vNames.push(nd.name); arr=nd.folders;
+      }
+    }
+    const parts=[pr.name]; if(p) parts.push(p.name); vNames.forEach(n=>parts.push(n));
+    return {prid,pid,vid,pr,p,v,vNames,path:parts.join(' / ')};
+  },[dirValue,domain]);
 
   // 目录下的现有文件（用于同名覆盖判断）
   const targetFiles=React.useMemo(()=>{
@@ -274,7 +298,7 @@ export default function ImportDialog({dialog,actions}){
           csvs:data.csvs,contents:data.contents,
           projectName:project.name,
           platformName:dir.p?(dir.p.name):'',
-          versionName:dir.v?(dir.v.name):'',
+          versionName:(dir.vNames||[]).join('/'),
           fileNames:names,
         });
         actions.showImportResult(result);

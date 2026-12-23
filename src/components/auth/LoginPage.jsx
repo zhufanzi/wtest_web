@@ -3,13 +3,43 @@ import { Alert } from '@heroui/react';
 import { useAuth } from '../../app/AuthProvider.jsx';
 import logoUrl from '../../assets/logo-sidebar.png';
 
+// 记住账号/密码的本地存储键（localStorage 持久化，除非用户清除浏览器数据）
+const LS_REMEMBER_ACCOUNT = 'tc_login_remember_account';
+const LS_REMEMBER_PASSWORD = 'tc_login_remember_password';
+
+function readLocal(key) {
+  try { return localStorage.getItem(key) || ''; } catch { return ''; }
+}
+function writeLocal(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* 忽略存储异常（如隐私模式） */ }
+}
+function removeLocal(key) {
+  try { localStorage.removeItem(key); } catch { /* 忽略存储异常 */ }
+}
+
 export default function LoginPage() {
   const { login, register } = useAuth();
   const [mode, setMode] = React.useState('login');
-  const [username, setUsername] = React.useState('');
-  const [password, setPassword] = React.useState('');
+  const [username, setUsername] = React.useState(() => readLocal(LS_REMEMBER_ACCOUNT));
+  const [password, setPassword] = React.useState(() => readLocal(LS_REMEMBER_PASSWORD));
+  const [rememberAccount, setRememberAccount] = React.useState(() => !!readLocal(LS_REMEMBER_ACCOUNT));
+  const [rememberPassword, setRememberPassword] = React.useState(() => !!readLocal(LS_REMEMBER_PASSWORD));
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState('');
+
+  // 勾选「记住密码」时自动勾选「记住账号」
+  const onToggleRememberPassword = (checked) => {
+    setRememberPassword(checked);
+    if (checked) setRememberAccount(true);
+  };
+
+  const persistRemembered = () => {
+    if (rememberAccount) writeLocal(LS_REMEMBER_ACCOUNT, username.trim());
+    else removeLocal(LS_REMEMBER_ACCOUNT);
+
+    if (rememberPassword) writeLocal(LS_REMEMBER_PASSWORD, password);
+    else removeLocal(LS_REMEMBER_PASSWORD);
+  };
 
   const onSubmit = async (e) => {
     e.preventDefault();
@@ -25,6 +55,7 @@ export default function LoginPage() {
       } else {
         await register(username.trim(), password);
       }
+      persistRemembered();
     } catch (err) {
       setError(err.message || '操作失败');
     } finally {
@@ -75,6 +106,32 @@ export default function LoginPage() {
               disabled={loading}
             />
           </label>
+          {mode === 'login' && (
+            <div className="login-options">
+              <label className="login-check">
+                <input
+                  type="checkbox"
+                  checked={rememberAccount}
+                  onChange={e => {
+                    const checked = e.target.checked;
+                    setRememberAccount(checked);
+                    if (!checked) setRememberPassword(false);
+                  }}
+                  disabled={loading}
+                />
+                <span>记住账号</span>
+              </label>
+              <label className="login-check">
+                <input
+                  type="checkbox"
+                  checked={rememberPassword}
+                  onChange={e => onToggleRememberPassword(e.target.checked)}
+                  disabled={loading}
+                />
+                <span>记住密码</span>
+              </label>
+            </div>
+          )}
           <button
             type="submit"
             className="login-btn"

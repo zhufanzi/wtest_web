@@ -708,12 +708,55 @@ export function useActions(){
 
   const importFiles=useCallback(async({csvs,contents,projectName,platformName,versionName,fileNames})=>{
     const dirSegs=[encSeg(projectName),encSeg(platformName)];
-    if(versionName) dirSegs.push(encSeg(versionName));
+    if(versionName) String(versionName).split('/').filter(Boolean).forEach(s=>dirSegs.push(encSeg(s)));
     const names=(fileNames&&fileNames.length?fileNames:csvs.map(f=>f.name.replace(/\.csv$/i,'')))
       .map((n,i)=>String(n==null?'':n).trim()||csvs[i].name.replace(/\.csv$/i,''));
     const payload=csvs.map((f,i)=>({relPath:dirSegs.concat(encSeg(names[i]+'.csv')).join('/'),text:contents[i]||''}));
     return applyImportPayload(payload,'导入完成',true);
   },[applyImportPayload]);
+
+  // 导入弹窗内新增目录：按层级即时创建项目 / 目录 / 子目录（可任意深度），返回新节点位置
+  //   {prid 为空} → 新建项目；{pid 为空} → 在项目下新建目录；否则在 pid 下 parentVid(''=第一层子目录) 处新建子目录
+  const createImportDir=useCallback(({prid,pid,parentVid,name})=>{
+    const nm=String(name||'').trim();
+    if(!nm) return {error:'请输入名称'};
+    const next={...domain,_uid:domain._uid};
+    let result=null;
+    if(!prid){
+      if(domain.projects.some(p=>p.name===nm)) return {error:'已存在同名项目'};
+      const pr=getOrCreateProject(next,nm);
+      result={prid:pr.id,pid:null,vid:null};
+      if(useServer) apiMkdir(encSeg(pr.name)).catch(()=>{});
+    }else{
+      const pr=findProject(next,prid);
+      if(!pr) return {error:'项目不存在'};
+      if(!pid){
+        const p=getOrCreatePlatform(next,pr,nm);
+        result={prid,pid:p.id,vid:null};
+        if(useServer) apiMkdir(encSeg(pr.name)+'/'+encSeg(p.name)).catch(()=>{});
+      }else{
+        const p=findPlatform(next,prid,pid);
+        if(!p) return {error:'目录不存在'};
+        if(!parentVid){
+          const v=getOrCreateVersion(next,p,nm);
+          result={prid,pid,vid:v.id};
+          if(useServer) apiMkdir(encSeg(pr.name)+'/'+encSeg(p.name)+'/'+encSeg(v.name)).catch(()=>{});
+        }else{
+          const base=findVersion(next,prid,pid,parentVid);
+          if(!base) return {error:'上级子目录不存在'};
+          const f=getOrCreateFolder(next,base,nm);
+          const newVid=parentVid+'/'+f.id;
+          result={prid,pid,vid:newVid};
+          if(useServer){
+            const names=dirNamesOfVid(next,prid,pid,newVid);
+            if(names) apiMkdir(encSeg(pr.name)+'/'+encSeg(p.name)+'/'+names.map(encSeg).join('/')).catch(()=>{});
+          }
+        }
+      }
+    }
+    domainDispatch({type:'SET_STATE',state:next});
+    return result;
+  },[domain,useServer,domainDispatch]);
 
   const showImportResult=useCallback((result)=>{
     if(!result)return;
@@ -1150,7 +1193,7 @@ export function useActions(){
     onDragStart,onDragOver,onDrop,onDragEnd,
     saveCase,openCaseForm,deleteCase,deleteCaseNow,batchSetStatus,batchDelete,
     openExecution,saveExec,execAssetRel,uploadExecImage,
-    readCSVs,importCSVs,importFolder,importFolderInto,importDirsAsFolders,importFiles,importByRelPaths,applyImportPayload,showImportResult,
+    readCSVs,importCSVs,importFolder,importFolderInto,importDirsAsFolders,importFiles,importByRelPaths,applyImportPayload,showImportResult,createImportDir,
     openImport,openImportWith,
     doExportView,openExport,doExportProjects,doBackup,doRestore,persistOrder,reload,jumpProject,
     openNewItem,newCaseAt,

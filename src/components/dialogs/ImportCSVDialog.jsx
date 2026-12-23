@@ -3,6 +3,7 @@ import { Button, Select, ListBox, ListBoxItem, TextField, Input, Label } from '@
 import { useApp } from '../../app/AppProvider.jsx';
 import DialogShell, { DialogButton } from './DialogShell.jsx';
 import PathCascader from './PathCascader.jsx';
+import { findVersion } from '../../lib/model.js';
 
 export default function ImportCSVDialog({dialog,actions}){
   const {domain,ui}=useApp();
@@ -80,10 +81,39 @@ export default function ImportCSVDialog({dialog,actions}){
     const pr=domain.projects.find(x=>x.id===prid);
     if(!pr) return null;
     const p=pid?((pr.platforms||[]).find(x=>x.id===pid)||null):null;
-    const v=(p&&vid)?((p.versions||[]).find(x=>x.id===vid)||null):null;
-    const parts=[pr.name]; if(p) parts.push(p.name); if(v) parts.push(v.name);
-    return {prid,pid,vid,pr,p,v,path:parts.join(' / ')};
-  },[dirValue,domain.projects]);
+    const v=(p&&vid)?findVersion(domain,prid,pid,vid):null;
+    // 逐级取子目录名，支持任意深度（用于完整路径展示与导入时还原层级）
+    const vNames=[];
+    if(p&&vid){
+      let arr=p.versions||[];
+      for(const s of String(vid).split('/')){
+        const nd=(arr||[]).find(x=>x.id===s); if(!nd) break;
+        vNames.push(nd.name); arr=nd.folders;
+      }
+    }
+    const parts=[pr.name]; if(p) parts.push(p.name); vNames.forEach(n=>parts.push(n));
+    return {prid,pid,vid,pr,p,v,vNames,path:parts.join(' / ')};
+  },[dirValue,domain]);
+
+  // 级联器切换：同步归属项目，避免上方项目选择与级联器不一致
+  const onDirChange=React.useCallback((val)=>{
+    setDirValue(val);
+    const prid=String(val||'').split(':')[1]||null;
+    if(prid) setProjId(prev=>prev===prid?prev:prid);
+  },[]);
+
+  // 级联器内「＋ 新增」：即时创建项目 / 目录 / 子目录（可任意深度），返回选中值
+  const handleCreateDir=React.useCallback((info)=>{
+    const r=actions.createImportDir(info);
+    if(!r||r.error){ if(r&&r.error) actions.toast(r.error,'warning'); return {error:(r&&r.error)||'创建失败'}; }
+    if(info.kind==='project'){
+      setPendingNew(''); setShowNewInput(false); setNewName('');
+      setProjId(r.prid);
+      return {value:`pr:${r.prid}`};
+    }
+    if(info.kind==='platform') return {value:`p:${r.prid}:${r.pid}`};
+    return {value:`v:${r.prid}:${r.pid}:${r.vid}`};
+  },[actions]);
 
   const submit=async()=>{
     if(projId===NEW_KEY){
@@ -102,7 +132,7 @@ export default function ImportCSVDialog({dialog,actions}){
         csvs,contents,
         projectName:isNew?pendingNew:project.name,
         platformName:isNew?DEFAULT_PLATFORM:(dir.p?dir.p.name:''),
-        versionName:isNew?'':(dir.v?dir.v.name:''),
+        versionName:isNew?'':((dir.vNames||[]).join('/')),
         fileNames:names,
       });
       actions.showImportResult(result);
@@ -151,7 +181,7 @@ export default function ImportCSVDialog({dialog,actions}){
         <div className="imp-tip">新项目将自动创建目录：<b>{pendingNew} / {DEFAULT_PLATFORM}</b></div>
       </div>:<div style={{display:'grid',gap:6}}>
         <div className="imp-label">导入目录（逐级选择：项目 → 目录 → 子目录，可停在项目根级）</div>
-        <PathCascader projects={domain.projects} value={dirValue} onChange={setDirValue} depth="dir" allowProjectRoot/>
+        <PathCascader projects={domain.projects} value={dirValue} onChange={onDirChange} depth="dir" allowProjectRoot onCreate={handleCreateDir}/>
         <div className="imp-tip">将导入到：<b>{dir?dir.path:'—'}</b></div>
       </div>}
 
