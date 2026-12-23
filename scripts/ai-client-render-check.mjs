@@ -49,6 +49,10 @@ define('HTMLCollection', dom.window.HTMLCollection);
 define('NodeList', dom.window.NodeList);
 define('DataTransfer', dom.window.DataTransfer || class {});
 define('DragEvent', dom.window.DragEvent || dom.window.MouseEvent);
+// jsdom 的 Element 没有 scrollTo / scrollIntoView，react-aria 的键盘导航会调用它们。
+// 这属于环境缺口，补空实现即可（真实浏览器里存在）。
+dom.window.Element.prototype.scrollTo = dom.window.Element.prototype.scrollTo || function () {};
+dom.window.Element.prototype.scrollIntoView = dom.window.Element.prototype.scrollIntoView || function () {};
 define('requestAnimationFrame', (cb) => setTimeout(cb, 0));
 define('cancelAnimationFrame', (id) => clearTimeout(id));
 
@@ -113,5 +117,49 @@ if (collectionErrors.length) {
 console.log('总错误条数: ' + messages.length);
 console.log('--- 前 5 条错误（判断是环境限制还是产品缺陷）---');
 messages.slice(0, 5).forEach((m, i) => console.log(String(i+1) + '. ' + m.slice(0, 180)));
+
+// 切到「模型设置」并展开表单，确认提供商下拉有可选项（本次报错的直接场景）
+try {
+  const tabs = document.querySelectorAll('[role="tab"]');
+  const modelsTab = Array.from(tabs).find(t => (t.textContent || '').includes('模型设置'));
+  if (modelsTab) {
+    modelsTab.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 120));
+    const addBtn = Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('添加模型'));
+    if (addBtn) {
+      addBtn.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 120));
+      // 未展开时 popover 只渲染选中项，需先点开下拉再断言全部选项
+      const trigger = document.querySelector('[aria-label="提供商"], [role="combobox"]')
+        || Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('DeepSeek'));
+      if (trigger) {
+        trigger.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      const bodyText = document.body.textContent || '';
+      const optionCount = document.querySelectorAll('[role="option"]').length;
+      const checks2 = {
+        '提供商下拉已展开（有 option）': optionCount > 0,
+        '含 DeepSeek 选项': bodyText.includes('DeepSeek'),
+        '含自定义兼容接口选项': bodyText.includes('自定义兼容接口'),
+        '含通义千问选项': bodyText.includes('通义千问'),
+      };
+      for (const [k2, v2] of Object.entries(checks2)) {
+        console.log((v2 ? 'PASS' : 'FAIL') + ' - ' + k2);
+        if (!v2) ok = false;
+      }
+    } else {
+      console.log('FAIL - 未找到「添加模型」按钮');
+      ok = false;
+    }
+  } else {
+    console.log('FAIL - 未找到「模型设置」标签');
+    ok = false;
+  }
+} catch (e) {
+  console.log('FAIL - 模型设置交互异常: ' + e.message.slice(0, 140));
+  ok = false;
+}
+
 console.log(ok ? 'AI_DIALOG_CLIENT_RENDER_OK' : 'AI_DIALOG_CLIENT_RENDER_FAILED');
 process.exit(ok ? 0 : 1);

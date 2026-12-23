@@ -1,16 +1,24 @@
 import React from 'react';
-import { Button, Input, Select, ListBox, ListBoxItem, Label, Chip, TextField } from '@heroui/react';
+import { Button, Input, ListBoxItem, Label, Chip, TextField } from '@heroui/react';
+import SelectField from '../dialogs/SelectField.jsx';
+import { FALLBACK_PROVIDERS } from '../../lib/aiProviders.js';
+
+// 兼容从组件导入的写法；数据本体在 lib/aiProviders.js（便于单测）
+export { FALLBACK_PROVIDERS };
 import {
-  apiAiLlmConfigs, apiAiCreateLlmConfig, apiAiDeleteLlmConfig,
+  apiAiProviders, apiAiLlmConfigs, apiAiCreateLlmConfig, apiAiDeleteLlmConfig,
   apiAiSetDefaultLlmConfig, apiAiTestLlmConfig,
 } from '../../lib/api.js';
+
+
 
 /**
  * 模型设置：用户自备 API Key（平台侧 AES-GCM 加密存储，列表接口不返回明文）。
  */
 export default function AiLlmSettings({ actions }){
   const [configs, setConfigs] = React.useState([]);
-  const [providers, setProviders] = React.useState([]);
+  // 先用兜底列表初始化，接口通了再覆盖：提供商下拉永远有可选项
+  const [providers, setProviders] = React.useState(FALLBACK_PROVIDERS);
   const [busy, setBusy] = React.useState(false);
   const [form, setForm] = React.useState({
     name: '', provider: 'deepseek', baseUrl: '', modelId: '', apiKey: '',
@@ -18,13 +26,20 @@ export default function AiLlmSettings({ actions }){
   const [showAdd, setShowAdd] = React.useState(false);
 
   const load = React.useCallback(async () => {
-    try {
-      const [list, pv] = await Promise.all([apiAiLlmConfigs(), apiAiProviders()]);
-      setConfigs(list.configs || []);
-      setProviders(pv.providers || []);
-    } catch (error) {
-      actions.toast(error.message || '读取模型配置失败', 'danger');
+    // 两个接口分别容错：提供商列表拿不到就用兜底，不让整页因一个接口失败而不可用
+    const [listResult, pvResult] = await Promise.allSettled([apiAiLlmConfigs(), apiAiProviders()]);
+
+    if (listResult.status === 'fulfilled') {
+      setConfigs(listResult.value.configs || []);
+    } else {
+      const message = listResult.reason?.message || '读取模型配置失败';
+      actions.toast(message, 'danger');
     }
+
+    if (pvResult.status === 'fulfilled' && Array.isArray(pvResult.value?.providers) && pvResult.value.providers.length) {
+      setProviders(pvResult.value.providers);
+    }
+    // 失败时保留兜底列表，不提示用户（提供商本来就能用，不必打扰）
   }, [actions]);
 
   React.useEffect(() => { load(); }, [load]);
@@ -109,19 +124,14 @@ export default function AiLlmSettings({ actions }){
             <Label>配置名称</Label>
             <Input placeholder="如：我的 DeepSeek" />
           </TextField>
-          <Select
-            aria-label="提供商"
+          <SelectField
+            label="提供商"
             selectedKey={form.provider}
             onSelectionChange={k => set('provider', String(k))}
+            isDisabled={busy}
           >
-            <Label>提供商</Label>
-            <Select.Trigger><Select.Value/><Select.Indicator/></Select.Trigger>
-            <Select.Popover>
-              <ListBox>
-                {providers.map(p => <ListBoxItem key={p.id} id={p.id}>{p.label}</ListBoxItem>)}
-              </ListBox>
-            </Select.Popover>
-          </Select>
+            {providers.map(p => <ListBoxItem key={p.id} id={p.id}>{p.label}</ListBoxItem>)}
+          </SelectField>
           <TextField value={form.modelId} onChange={v => set('modelId', v)}>
             <Label>模型 ID</Label>
             <Input placeholder="如：deepseek-chat" />
