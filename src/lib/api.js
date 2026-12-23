@@ -40,3 +40,157 @@ export async function loadServer(){
   if(o&&Array.isArray(o.projects)){ if(!o._uid)o._uid=1; normalizeFolders(o); return o; }
   throw new Error('invalid state');
 }
+
+/* ================= AI 相关接口 =================
+   后端路由在 /api/ai/*（Worker 的 routeAi）。
+   这里统一封装：带认证、失败时抛可读错误。 */
+
+async function aiFetch(path, options = {}) {
+  const headers = authHeaders({ 'Content-Type': 'application/json', ...(options.headers || {}) });
+  const response = await fetch(api('/api/ai' + path), { ...options, headers });
+  const text = await response.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+  if (!response.ok) {
+    const message = typeof data?.error === 'string' && data.error
+      ? data.error
+      : (text && !text.startsWith('{') ? text : ('AI 请求失败（HTTP ' + response.status + '）'));
+    throw new Error(message);
+  }
+  return data;
+}
+
+/* ---- 模型配置 ---- */
+export function apiAiProviders(){ return aiFetch('/llm-configs/providers'); }
+export function apiAiLlmConfigs(){ return aiFetch('/llm-configs'); }
+export function apiAiCreateLlmConfig(payload){
+  return aiFetch('/llm-configs', { method: 'POST', body: JSON.stringify(payload) });
+}
+export function apiAiDeleteLlmConfig(id){
+  return aiFetch('/llm-configs?id=' + encodeURIComponent(id), { method: 'DELETE' });
+}
+export function apiAiSetDefaultLlmConfig(id){
+  return aiFetch('/llm-configs/default', { method: 'POST', body: JSON.stringify({ id }) });
+}
+export function apiAiTestLlmConfig(id){
+  return aiFetch('/llm-configs/test', { method: 'POST', body: JSON.stringify({ id }) });
+}
+
+/* ---- 提示词模板 ---- */
+export function apiAiPrompts(){ return aiFetch('/prompts'); }
+export function apiAiSavePrompt(type, template){
+  return aiFetch('/prompts', { method: 'PUT', body: JSON.stringify({ type, template }) });
+}
+export function apiAiResetPrompt(type){
+  return aiFetch('/prompts/reset', { method: 'POST', body: JSON.stringify({ type }) });
+}
+
+/* ---- 需求 ---- */
+export function apiAiRequirements(){ return aiFetch('/requirements'); }
+export function apiAiCreateRequirement(payload){
+  return aiFetch('/requirements', { method: 'POST', body: JSON.stringify(payload) });
+}
+export function apiAiUpdateRequirement(id, payload){
+  return aiFetch('/requirements/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify(payload) });
+}
+export function apiAiDeleteRequirements(ids){
+  return aiFetch('/requirements/batch-delete', { method: 'POST', body: JSON.stringify({ ids }) });
+}
+
+/* ---- 任务 ---- */
+export function apiAiTasks(){ return aiFetch('/tasks'); }
+export function apiAiTask(taskId){ return aiFetch('/tasks/' + encodeURIComponent(taskId)); }
+export function apiAiDeleteTasks(ids){
+  return aiFetch('/tasks/batch-delete', { method: 'POST', body: JSON.stringify({ ids }) });
+}
+
+/* ---- 文档解析 ---- */
+export async function apiAiParseDoc(file){
+  const form = new FormData();
+  form.append('file', file, file.name);
+  const headers = authHeaders();
+  delete headers['Content-Type'];   // 让浏览器自动带 multipart boundary
+  const response = await fetch(api('/api/ai/parse'), { method: 'POST', headers, body: form });
+  const text = await response.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+  if (!response.ok) throw new Error((data && data.error) || ('文档解析失败（HTTP ' + response.status + '）'));
+  return data;
+}
+
+/* ---- 历史用例召回 ---- */
+export function apiAiRetrieve(query, limit = 8){
+  return aiFetch('/retrieve', { method: 'POST', body: JSON.stringify({ query, limit }) });
+}
+export function apiAiRebuildFts(){
+  return aiFetch('/fts/rebuild', { method: 'POST', body: JSON.stringify({}) });
+}
+
+/* ---- 快速生成（SSE 流式） ---- */
+/**
+ * 调用 /api/ai/stream，把 SSE 增量交给 onDelta。
+ * 返回完整文本，便于调用方在结束后做 JSON 解析。
+ */
+export async function apiAiStream(payload, onDelta){
+  const headers = authHeaders({ 'Content-Type': 'application/json' });
+  const response = await fetch(api('/api/ai/stream'), {
+    method: 'POST', headers, body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const text = await response.text();
+    let message = 'AI 生成失败（HTTP ' + response.status + '）';
+    try { const d = JSON.parse(text); if (d && d.error) message = d.error; } catch {}
+    throw new Error(message);
+  }
+  if (!response.body) throw new Error('AI 生成返回空响应');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let full = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let index;
+    while ((index = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line.startsWith('data:')) continue;
+      const payloadText = line.slice(5).trim();
+      if (!payloadText || payloadText === '[DONE]') continue;
+      try {
+        const frame = JSON.parse(payloadText);
+        if (typeof frame.delta === 'string') {
+          full += frame.delta;
+          if (onDelta) onDelta(frame.delta, full);
+        }
+      } catch {}
+    }
+  }
+  return full;
+}
+
+/* ---- testgen 深度生成 ---- */
+export function apiTestgenGenerate(payload){
+  return aiFetch('/testgen/generate', { method: 'POST', body: JSON.stringify(payload) });
+}
+export function apiTestgenProgress(taskId){
+  return aiFetch('/testgen/progress/' + encodeURIComponent(taskId));
+}
+export function apiTestgenAnalysis(requirementId){
+  return aiFetch('/testgen/requirements/' + encodeURIComponent(requirementId) + '/analysis');
+}
+export function apiTestgenSaveAnalysisItems(requirementId, items){
+  return aiFetch('/testgen/requirements/' + encodeURIComponent(requirementId) + '/analysis-items', {
+    method: 'PUT', body: JSON.stringify({ items }),
+  });
+}
+export function apiTestgenConfirm(payload){
+  return aiFetch('/testgen/confirm', { method: 'POST', body: JSON.stringify(payload) });
+}
+export function apiTestgenCases(requirementId){
+  return aiFetch('/testgen/cases?requirementId=' + encodeURIComponent(requirementId));
+}
+export function apiTestgenCancel(taskId){
+  return aiFetch('/testgen/cancel', { method: 'POST', body: JSON.stringify({ taskId }) });
+}

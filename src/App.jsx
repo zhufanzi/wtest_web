@@ -16,7 +16,7 @@ import StatsPage from './components/statistics/StatsPage.jsx';
 import DialogHost from './components/dialogs/DialogHost.jsx';
 import LoginPage from './components/auth/LoginPage.jsx';
 import { filesFromDrop } from './lib/dropFiles.js';
-import { IconImport, IconExport, IconSearch } from './components/common/Icons.jsx';
+import { IconImport, IconExport, IconSearch, IconSparkle } from './components/common/Icons.jsx';
 import { PriorityBadge, StatusBadge } from './components/common/Badges.jsx';
 
 function dragHasFiles(e){
@@ -255,6 +255,7 @@ function AppInner(){
                     </div>}
                   </>}
             </div>
+            <Button size="sm" variant="secondary" onPress={()=>actions.openDialog({kind:'ai',target:ui.currentSel})} title="用 AI 从需求文档生成测试用例"><IconSparkle size={14}/> AI 生成</Button>
             <Button size="sm" variant="primary" onPress={actions.openImport}><IconImport size={14}/> 导入</Button>
             <Button size="sm" variant="tertiary" onPress={actions.openExport}><IconExport size={14}/> 导出</Button>
             <div className="ph-user-area" ref={userAreaRef}>

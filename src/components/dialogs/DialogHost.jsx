@@ -17,6 +17,7 @@ import EditFileDialog from './EditFileDialog.jsx';
 import GlobalSearchDialog from './GlobalSearchDialog.jsx';
 import AccountDialog from './AccountDialog.jsx';
 import ApiKeyDialog from './ApiKeyDialog.jsx';
+import AiDialog from './AiDialog.jsx';
 
 export default function DialogHost({actions}){
   const dialogs=useDialogs();
@@ -32,6 +33,7 @@ export default function DialogHost({actions}){
     case 'profile':
     case 'password': return <AccountDialog key={d.id} dialog={d} actions={actions}/>;
     case 'apiKey': return <ApiKeyDialog key={d.id} dialog={d} actions={actions}/>;
+    case 'ai': return <AiDialog key={d.id} dialog={d} actions={actions}/>;
     case 'confirm': return <ConfirmDialog key={d.id} dialog={d} actions={actions}/>;
     case 'prompt': return <PromptDialog key={d.id} dialog={d} actions={actions}/>;
     case 'caseForm': return <CaseFormDialog key={d.id} dialog={d} actions={actions}/>;

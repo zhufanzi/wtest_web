@@ -103,6 +103,48 @@ export function useActions(){
     try{ await apiPutFile(rel,toCSV(f.cases.map(c=>({c})),true)); }
     catch(e){ console.warn('保存文件失败',rel,e); }
   },[domain]);
+
+  /* ---------- AI 产物落盘 ---------- */
+  /**
+   * 把整份 CSV 写到指定相对路径（路径不含 .csv 后缀，内部补上）。
+   * 目录不存在时先 mkdir：/api/mkdir 会按路径逐级创建。
+   * 返回 false 表示失败（本地模式下没有服务端，直接返回 true 交由 localStorage 兜底）。
+   */
+  const writeFileToPath=useCallback(async(relPathNoExt,csvText)=>{
+    if(!relPathNoExt) return false;
+    const segments=String(relPathNoExt).split('/').filter(Boolean);
+    if(segments.length<3) return false;              // 至少需要 项目/平台/文件
+    const fileSeg=segments[segments.length-1];
+    const dirSegs=segments.slice(0,-1);
+    try{
+      if(useServer){
+        await apiMkdir(dirSegs.join('/'));
+        const ok=await apiPutFile(dirSegs.join('/')+'/'+fileSeg+'.csv',csvText);
+        if(!ok) return false;
+      }
+      // 本地模式：把内容写进内存 state，由 domain 持久化到 localStorage
+      const prName=decodeURIComponent(dirSegs[0]);
+      const next={...domain,_uid:domain._uid};
+      const pr2=getOrCreateProject(next,prName);
+      const platformName=dirSegs.length>1?decodeURIComponent(dirSegs[1]):'未分类平台';
+      const p2=getOrCreatePlatform(next,pr2,platformName);
+      // 版本层：路径里第三段起是目录层级，逐级创建
+      let container=p2;
+      for(let i=2;i<dirSegs.length;i++){
+        const name=decodeURIComponent(dirSegs[i]);
+        container=getOrCreateFolder(next,container,name);
+      }
+      const f=getOrCreateFile(next,container,decodeURIComponent(fileSeg));
+      f.cases=parseCSVText(csvText);
+      ensureCaseNos(f.cases);
+      domainDispatch({type:'SET_STATE',state:next});
+      return true;
+    }catch(e){
+      console.warn('AI 用例写入失败',e);
+      return false;
+    }
+  },[domain,useServer,domainDispatch]);
+
   const afterMutate=useCallback(async()=>{
     if(!useServer) return;
     try{ const s=await loadServer(); domainDispatch({type:'SET_STATE',state:s}); }catch(e){}
@@ -1307,7 +1349,7 @@ export function useActions(){
   if(!api.current) api.current={};
   Object.assign(api.current,{
     domain,ui,toast,closeToast,startProgress,updateProgress,finishProgress,openDialog,replaceDialog,patchDialog,closeDialog,closeAllDialogs,confirm,prompt,
-    selectNode,setFilter,setPageSelection,toggleCollapse,afterMutate,
+    selectNode,setFilter,setPageSelection,toggleCollapse,afterMutate,writeFileToPath,
     editCurrent,deleteCurrent,canEditCurrent,
     addProject,addPlatform,addVersion,addFolder,addFile,renameNode,deleteNode,
     onDragStart,onDragOver,onDrop,onDragEnd,
