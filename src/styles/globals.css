@@ -2385,3 +2385,14 @@ body.sb-anim .page-card {
   gap: 4px;
   flex-wrap: wrap;
 }
+
+/* 模型设置：连接测试的行内状态（toast 会消失，行内状态才是可靠反馈） */
+.ai-status-ok { color: #15803d; }
+.ai-status-fail { color: #b91c1c; }
+
+/* 表单里需要占满整行的字段/按钮组 */
+.ai-c-full { grid-column: 1 / -1; }
+
+/* 配置行的标题里嵌了「默认」标签，需要一点间距 */
+.ai-cfg-main b .chip,
+.ai-cfg-main b > *:not(:first-child) { margin-left: 6px; }

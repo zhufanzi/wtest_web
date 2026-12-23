@@ -72,8 +72,23 @@ export function apiAiDeleteLlmConfig(id){
 export function apiAiSetDefaultLlmConfig(id){
   return aiFetch('/llm-configs/default', { method: 'POST', body: JSON.stringify({ id }) });
 }
-export function apiAiTestLlmConfig(id){
-  return aiFetch('/llm-configs/test', { method: 'POST', body: JSON.stringify({ id }) });
+export function apiAiUpdateLlmConfig(payload){
+  return aiFetch('/llm-configs', { method: 'PATCH', body: JSON.stringify(payload) });
+}
+/**
+ * 测试连接。
+ * 传 {id} 测已保存配置；传 {provider, baseUrl, modelId, apiKey} 测「尚未保存」的临时配置。
+ */
+export function apiAiTestLlmConfig(payload){
+  const body = typeof payload === 'string' ? { id: payload } : payload;
+  return aiFetch('/llm-configs/test', { method: 'POST', body: JSON.stringify(body) });
+}
+/**
+ * 拉取该提供商的模型列表（用于自动填入模型 ID）。
+ * 同样支持已保存配置 {id} 或临时配置 {provider, baseUrl, apiKey}。
+ */
+export function apiAiListModels(payload){
+  return aiFetch('/llm-configs/models', { method: 'POST', body: JSON.stringify(payload) });
 }
 
 /* ---- 提示词模板 ---- */

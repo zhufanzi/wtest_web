@@ -87,6 +87,37 @@ const actions = {
   toast: () => {}, confirm: () => {}, openDialog: () => {}, closeDialog: () => {},
   patchDialog: () => {}, pop: () => {}, writeFileToPath: async () => true,
 };
+// 在挂载前装好 fetch 桩：AiLlmSettings 在挂载时就会拉取配置与提供商列表，
+// 桩装晚了会拿到空列表，导致后续「编辑/测试连接」检查无从触发。
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (url, init) => {
+  const target = String(url);
+  const method = String(init?.method || 'GET').toUpperCase();
+  if (target.includes('/llm-configs/test')) {
+    return new Response(JSON.stringify({ ok: true, latencyMs: 321 }), { status: 200 });
+  }
+  if (target.includes('/llm-configs/models')) {
+    return new Response(JSON.stringify({ models: [{ id: 'deepseek-chat' }, { id: 'deepseek-reasoner' }] }), { status: 200 });
+  }
+  if (target.includes('/llm-configs/providers')) {
+    return new Response(JSON.stringify({ providers: [
+      { id: 'deepseek', label: 'DeepSeek', base_url: 'https://api.deepseek.com/v1' },
+      { id: 'qwen', label: '通义千问', base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
+      { id: 'custom', label: '自定义兼容接口', base_url: '' },
+    ] }), { status: 200 });
+  }
+  if (target.includes('/llm-configs')) {
+    if (method === 'GET') {
+      return new Response(JSON.stringify({ configs: [{
+        id: 'c1', name: '我的 DeepSeek', provider: 'deepseek', baseUrl: '',
+        modelId: 'deepseek-chat', apiKeyHint: 'sk-****1234', timeout: 120, isDefault: true,
+      }] }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ ok: true, id: 'c1' }), { status: 200 });
+  }
+  return new Response(JSON.stringify({ ok: true }), { status: 200 });
+};
+
 const root = createRoot(document.getElementById('root'));
 root.render(
   React.createElement(AuthProvider, null,
@@ -158,6 +189,65 @@ try {
   }
 } catch (e) {
   console.log('FAIL - 模型设置交互异常: ' + e.message.slice(0, 140));
+  ok = false;
+}
+
+
+// 模型设置：测试连接必须给出可见反馈（本次「点了没反应」的回归检查）
+try {
+  const clickByText = (txt) => {
+    const btn = Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').trim().includes(txt));
+    if (btn) btn.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    return Boolean(btn);
+  };
+
+  // 重新进入模型设置以加载桩数据
+  clickByText('生成');
+  await new Promise((r) => setTimeout(r, 120));
+  clickByText('模型设置');
+  await new Promise((r) => setTimeout(r, 200));
+
+  const bodyText = () => document.body.textContent || '';
+  const checks3 = {
+    '已加载模型配置行': bodyText().includes('我的 DeepSeek'),
+    '有「编辑」按钮': Boolean(Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').trim() === '编辑')),
+    '有「测试连接」按钮': Boolean(Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').includes('测试连接'))),
+  };
+
+  // 点「配置行内」的测试连接（表单里也有同名按钮，必须按行定位）
+  const rowTestBtn = Array.from(document.querySelectorAll('.ai-cfg button'))
+    .find(b => (b.textContent || '').includes('测试连接'));
+  if (rowTestBtn) {
+    rowTestBtn.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+  }
+  await new Promise((r) => setTimeout(r, 800));
+  const hasConnResult = bodyText().includes('连接正常') || bodyText().includes('连接失败');
+  checks3['测试连接给出可见结果'] = hasConnResult;
+  if (!hasConnResult) {
+    console.log('  [诊断] 测试连接按钮仍为: ' + Array.from(document.querySelectorAll('button')).map(b => (b.textContent||'').trim()).filter(Boolean).join(' | ').slice(0, 200));
+    console.log('  [诊断] 状态区文案: ' + (bodyText().match(/测试中…|连接[^，。]{0,30}/g) || []).join(' / '));
+  }
+
+  // 点编辑，确认表单回填（不回显明文密钥）
+  clickByText('编辑');
+  await new Promise((r) => setTimeout(r, 150));
+  const inputs = Array.from(document.querySelectorAll('input'));
+  checks3['编辑回填名称'] = inputs.some(i => i.value === '我的 DeepSeek');
+  checks3['编辑不回显密钥'] = !inputs.some(i => i.value.startsWith('sk-'));
+  checks3['编辑态有「保存修改」'] = bodyText().includes('保存修改');
+  checks3['编辑态提示密钥可留空'] = bodyText().includes('留空则沿用原密钥');
+
+  // 点获取模型列表
+  clickByText('获取模型列表');
+  await new Promise((r) => setTimeout(r, 300));
+  checks3['获取模型列表有结果'] = bodyText().includes('deepseek-reasoner') || bodyText().includes('2 个');
+
+  for (const [k3, v3] of Object.entries(checks3)) {
+    console.log((v3 ? 'PASS' : 'FAIL') + ' - ' + k3);
+    if (!v3) ok = false;
+  }
+} catch (e) {
+  console.log('FAIL - 模型设置交互异常: ' + e.message.slice(0, 160));
   ok = false;
 }
 
