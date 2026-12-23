@@ -40,6 +40,45 @@ export function toNumberedText(value) {
   return items.map((text, i) => `${i + 1}. ${text}`).join('\n');
 }
 
+/**
+ * 编号文本归一（幂等）：把「1、」「1)」「- 」等写法统一成平台的「1. 」并重新连续编号。
+ *
+ * 为什么放在这里：生成链路有两条数据来源，字段形态不同却都要落到同一份「编号换行文本」：
+ *   - testgen 深度生成给的是数组（test_steps / expected_results）；
+ *   - 平台内置提示词给的是纯文本（steps / expected），可能已经带编号，也可能是多行裸文本。
+ * 两种情况都过这一个函数，避免出现「1. 1. 进入页面」这种重复编号。
+ */
+export function normalizeNumberedText(value) {
+  const raw = Array.isArray(value) ? toNumberedText(value) : String(value == null ? '' : value);
+  const lines = raw
+    .replace(/\r\n|\r/g, '\n')
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean);
+  if (!lines.length) return '';
+  const stripped = lines.map(line => line
+    .replace(/^[0-9]+\s*[.．、:：)）]\s*/, '')
+    .replace(/^[（(]\s*[0-9]+\s*[)）]\s*/, '')
+    .replace(/^[-–—*·]\s*/, '')
+    .trim());
+  return stripped
+    .map((text, i) => (text ? `${i + 1}. ${text}` : ''))
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** 取第一个「有内容」的值：字符串非空白、数组非空，其它按真值判断。 */
+function pick() {
+  for (let i = 0; i < arguments.length; i++) {
+    const value = arguments[i];
+    if (value === undefined || value === null) continue;
+    if (typeof value === 'string' && !value.trim()) continue;
+    if (Array.isArray(value) && !value.length) continue;
+    return value;
+  }
+  return '';
+}
+
 /** 平台优先级归一：P3 → P2，数字/中文优先级统一。 */
 export function toPlatformPriority(priority) {
   return normPriority(priority);
@@ -65,22 +104,25 @@ export function toPlatformCase(item) {
   const source = item || {};
   const name = String(source.name || '').trim();
   const module = String(source.module || '').trim();
-  const scenario = String(source.test_point || '').trim() || module;
+  // 场景：平台契约是 scenario，testgen 用 test_point；两者都没有时回退模块名
+  const scenario = String(pick(source.scenario, source.test_point) || '').trim() || module;
   return {
-    product: '',
+    product: String(source.product || '').trim(),
     module,
-    req: String(source.requirement_clause || '').trim(),
+    req: String(pick(source.req, source.requirement_clause)).trim(),
     scenario,
     name,
-    precondition: String(source.preconditions || '').trim(),
-    steps: toNumberedText(source.test_steps),
-    expected: toNumberedText(source.expected_results),
+    precondition: String(pick(source.precondition, source.preconditions)).trim(),
+    // 两条链路字段名不同：平台提示词输出 steps/expected 纯文本，testgen 输出数组。
+    // 只认 testgen 的名字会把这些用例的步骤与预期整片丢掉（曾经就是「只有名称和优先级」）。
+    steps: normalizeNumberedText(pick(source.steps, source.test_steps)),
+    expected: normalizeNumberedText(pick(source.expected, source.expected_results, source.expectations)),
     priority: toPlatformPriority(source.priority),
-    type: String(source.case_type || '').trim() || DEFAULT_TYPE,
-    phase: DEFAULT_PHASE,
+    type: String(pick(source.type, source.case_type)).trim() || DEFAULT_TYPE,
+    phase: String(source.phase || '').trim() || DEFAULT_PHASE,
     // testgen 的 status 是内部枚举，与平台口径不同，一律按「未执行」入库
     status: DEFAULT_STATUS,
-    note: buildNote(source),
+    note: String(source.note || '').trim() || buildNote(source),
     no: 0,
     executedAt: 0,
   };

@@ -334,5 +334,73 @@ try {
   ok = false;
 }
 
+// 预览表：平台形态用例必须有步骤/预期，编辑必须真实回写（本次「缺内容」根因回归）
+try {
+  const { toPlatformCases } = await import('../src/lib/testgenMap.js');
+  const { normalizeCaseForWrite } = await import('../src/lib/formatSpec.js');
+  const { createRoot: createRoot2 } = await import('react-dom/client');
+  const AiCasePreview = (await import('../src/components/ai/AiCasePreview.jsx')).default;
+
+  const raw = [{
+    module: '小程序-农场通知-新增', scenario: '新增通知', name: '标题恰好50字时可保存为草稿',
+    steps: '1. 进入新增页\n2. 输入 50 字标题', expected: '1. 进入成功\n2. 保存为草稿', priority: 'P0',
+  }];
+  const mapped = toPlatformCases(raw).map(normalizeCaseForWrite);
+  const checks6 = {
+    '平台形态用例映射出了步骤': Boolean(mapped[0] && mapped[0].steps.includes('进入新增页')),
+    '平台形态用例映射出了预期': Boolean(mapped[0] && mapped[0].expected.includes('保存为草稿')),
+  };
+
+  const box = document.createElement('div');
+  document.body.appendChild(box);
+  const edited = [];
+  const root2 = createRoot2(box);
+  root2.render(React.createElement(AiCasePreview, {
+    cases: mapped,
+    selected: new Set([0]),
+    onToggle: () => {},
+    onToggleAll: () => {},
+    onCommit: () => {},
+    onEdit: (i, key, value) => { edited.push([i, key, value]); },
+    busy: false,
+  }));
+  await new Promise((r) => setTimeout(r, 150));
+  checks6['无「缺步骤」误报'] = !(box.textContent || '').includes('缺步骤');
+
+  // 点「编辑」展开步骤输入框并输入，确认 onEdit 被调用（而不是只写本地草稿）
+  const editBtn = Array.from(box.querySelectorAll('button')).find(b => (b.textContent || '').includes('编辑'));
+  if (editBtn) {
+    editBtn.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 120));
+    const area = box.querySelector('textarea');
+    if (area) {
+      const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set;
+      setter.call(area, '1. 新写的步骤');
+      area.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    checks6['展开后有步骤输入框'] = Boolean(area);
+    checks6['编辑回写到用例状态'] = edited.some(([, key, value]) => key === 'steps' && String(value).includes('新写的步骤'));
+    if (!checks6['编辑回写到用例状态']) {
+      console.log('  [诊断] onEdit 调用记录: ' + JSON.stringify(edited).slice(0, 300));
+      console.log('  [诊断] textarea 值: ' + (area ? JSON.stringify(String(area.value).slice(0, 80)) : '无'));
+      console.log('  [诊断] textarea 个数: ' + box.querySelectorAll('textarea').length);
+    }
+  } else {
+    checks6['展开后有步骤输入框'] = false;
+    checks6['编辑回写到用例状态'] = false;
+  }
+  root2.unmount();
+  box.remove();
+
+  for (const [k6, v6] of Object.entries(checks6)) {
+    console.log((v6 ? 'PASS' : 'FAIL') + ' - ' + k6);
+    if (!v6) ok = false;
+  }
+} catch (e) {
+  console.log('FAIL - 预览映射/编辑检查异常: ' + e.message.slice(0, 180));
+  ok = false;
+}
+
 console.log(ok ? 'AI_DIALOG_CLIENT_RENDER_OK' : 'AI_DIALOG_CLIENT_RENDER_FAILED');
 process.exit(ok ? 0 : 1);

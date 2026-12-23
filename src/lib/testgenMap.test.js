@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   toNumberedText, toPlatformPriority, toPlatformCase, toPlatformCases,
-  platformCasesToCsv, validateCases, buildNote,
+  platformCasesToCsv, validateCases, buildNote, normalizeNumberedText,
   DEFAULT_TYPE, DEFAULT_PHASE, DEFAULT_STATUS,
 } from './testgenMap.js';
 
@@ -141,4 +141,61 @@ test('validateCases 对合法用例返回空数组', () => {
   assert.deepEqual(validateCases([
     { name: '用例A', steps: '1. 步骤', expected: '1. 预期', priority: 'P1' },
   ]), []);
+});
+
+test('toPlatformCase 兼容平台提示词契约（steps/expected 纯文本）', () => {
+  // 回归：快速生成走平台提示词，字段名就是 steps/expected。
+  // 早前只认 testgen 的 test_steps/expected_results，导致「25 条用例全缺步骤与预期」。
+  const result = toPlatformCase({
+    module: '农场通知',
+    name: '标题超过 50 字时保存为草稿',
+    scenario: '新增通知',
+    req: '3.1',
+    precondition: '已登录',
+    steps: '1. 进入新增页\n2. 输入 51 字提交',
+    expected: '1. 进入成功\n2. 提示标题超长并保存草稿',
+    priority: 'P0',
+    type: '边界测试',
+  });
+  assert.equal(result.steps, '1. 进入新增页\n2. 输入 51 字提交');
+  assert.equal(result.expected, '1. 进入成功\n2. 提示标题超长并保存草稿');
+  assert.equal(result.scenario, '新增通知');
+  assert.equal(result.req, '3.1');
+  assert.equal(result.precondition, '已登录');
+  assert.equal(result.type, '边界测试');
+});
+
+test('toPlatformCase 兼容用数组 + 平台字段名的混合形态', () => {
+  const result = toPlatformCase({ name: 'x', module: 'm', steps: ['打开页面', '提交'], expected: ['提示成功'] });
+  assert.equal(result.steps, '1. 打开页面\n2. 提交');
+  assert.equal(result.expected, '1. 提示成功');
+});
+
+test('toPlatformCase 对已带编号的多行文本不重复编号', () => {
+  const result = toPlatformCase({
+    name: 'x', module: 'm',
+    steps: '1. 打开页面\n2. 提交订单',
+    expected: '1、打开成功\n2、订单创建',
+  });
+  assert.equal(result.steps, '1. 打开页面\n2. 提交订单');
+  assert.equal(result.expected, '1. 打开成功\n2. 订单创建');
+});
+
+test('toPlatformCase 平台形态字段优先，缺失时回退 testgen 形态', () => {
+  const result = toPlatformCase({
+    name: 'x', module: 'm',
+    steps: '',
+    test_steps: ['走 testgen 分支'],
+    expected_results: ['预期来自 testgen'],
+    preconditions: 'testgen 前置',
+  });
+  assert.equal(result.steps, '1. 走 testgen 分支');
+  assert.equal(result.expected, '1. 预期来自 testgen');
+  assert.equal(result.precondition, 'testgen 前置');
+});
+
+test('normalizeNumberedText 幂等且可跨层复用', () => {
+  const once = normalizeNumberedText('1、进入\n2、提交');
+  assert.equal(once, '1. 进入\n2. 提交');
+  assert.equal(normalizeNumberedText(once), once);
 });

@@ -1,13 +1,16 @@
 import React from 'react';
-import { Button, Chip, Input, TextArea } from '@heroui/react';
+import { Button, Chip, Input, Label, TextArea, TextField } from '@heroui/react';
 import { PriorityBadge } from '../common/Badges.jsx';
 import { validateCases } from '../../lib/testgenMap.js';
 
 /**
  * 生成结果预览表：勾选、就地编辑、查看问题、提交入库。
- * 校验规则与入库时的规则一致（validateCases），避免用户点提交后才发现问题。
+ *
+ * 编辑必须真实回写到调用方的用例状态（onEdit）：早前只写本地 draft，
+ * 用户改完步骤再点写入，落盘的仍是空值，表现为「怎么补都没内容」。
+ * 没有 onEdit 时（如单纯渲染场景）退化为本地草稿，不改动入参。
  */
-export default function AiCasePreview({ cases, selected, onToggle, onToggleAll, onCommit, busy }){
+export default function AiCasePreview({ cases, selected, onToggle, onToggleAll, onCommit, onEdit, busy }){
   const [expanded, setExpanded] = React.useState(() => new Set());
   const [draft, setDraft] = React.useState(() => ({}));
   const problems = React.useMemo(() => validateCases(cases), [cases]);
@@ -25,6 +28,18 @@ export default function AiCasePreview({ cases, selected, onToggle, onToggleAll, 
 
   const allChecked = cases.length > 0 && selected.size === cases.length;
 
+  // 选中项里若仍缺名称/步骤/预期，写入必然被拦；提前禁用并说明原因，
+  // 比让用户点了再弹「格式校验未通过」更清楚（也避免误以为是平台故障）。
+  const badSelected = React.useMemo(() => {
+    let count = 0;
+    for (const i of selected) if (problemKeys.has(i)) count++;
+    return count;
+  }, [selected, problemKeys]);
+  const blocked = badSelected
+    ? `所选用例中有 ${badSelected} 条缺名称/步骤/预期，请点「编辑」补齐或取消勾选`
+    : '';
+
+
   const toggleExpand = (i) => {
     setExpanded(prev => {
       const next = new Set(prev);
@@ -34,6 +49,7 @@ export default function AiCasePreview({ cases, selected, onToggle, onToggleAll, 
   };
 
   const update = (i, key, value) => {
+    if (onEdit) { onEdit(i, key, value); return; }
     setDraft(prev => ({ ...prev, [i]: { ...(prev[i] || {}), [key]: value } }));
   };
 
@@ -92,46 +108,29 @@ export default function AiCasePreview({ cases, selected, onToggle, onToggleAll, 
             ) : null}
             {expanded.has(i) ? (
               <div className="ai-case-edit">
-                <label>
-                  <span>用例名称</span>
-                  <Input
-                    size="sm"
-                    value={valueOf(i, 'name')}
-                    onValueChange={v => update(i, 'name', v)}
-                  />
-                </label>
-                <label>
-                  <span>所属模块</span>
-                  <Input
-                    size="sm"
-                    value={valueOf(i, 'module')}
-                    onValueChange={v => update(i, 'module', v)}
-                  />
-                </label>
-                <label className="ai-c-full">
-                  <span>前置条件</span>
-                  <Input
-                    size="sm"
-                    value={valueOf(i, 'precondition')}
-                    onValueChange={v => update(i, 'precondition', v)}
-                  />
-                </label>
-                <label className="ai-c-full">
-                  <span>步骤</span>
-                  <TextArea
-                    rows={4}
-                    value={valueOf(i, 'steps')}
-                    onValueChange={v => update(i, 'steps', v)}
-                  />
-                </label>
-                <label className="ai-c-full">
-                  <span>预期</span>
-                  <TextArea
-                    rows={4}
-                    value={valueOf(i, 'expected')}
-                    onValueChange={v => update(i, 'expected', v)}
-                  />
-                </label>
+                {/* 只能用 TextField 包住 Input/TextArea：HeroUI v3 里直接给
+                    Input/TextArea 传 value + onValueChange 会被忽略，字段变只读，
+                    表现为「预览里怎么补步骤都补不上」。 */}
+                <TextField value={valueOf(i, 'name')} onChange={v => update(i, 'name', v)}>
+                  <Label>用例名称</Label>
+                  <Input size="sm" />
+                </TextField>
+                <TextField value={valueOf(i, 'module')} onChange={v => update(i, 'module', v)}>
+                  <Label>所属模块</Label>
+                  <Input size="sm" />
+                </TextField>
+                <TextField className="ai-c-full" value={valueOf(i, 'precondition')} onChange={v => update(i, 'precondition', v)}>
+                  <Label>前置条件</Label>
+                  <Input size="sm" />
+                </TextField>
+                <TextField className="ai-c-full" value={valueOf(i, 'steps')} onChange={v => update(i, 'steps', v)}>
+                  <Label>步骤</Label>
+                  <TextArea rows={4} />
+                </TextField>
+                <TextField className="ai-c-full" value={valueOf(i, 'expected')} onChange={v => update(i, 'expected', v)}>
+                  <Label>预期</Label>
+                  <TextArea rows={4} />
+                </TextField>
                 {c.note ? <div className="ai-tip ai-c-full">{c.note}</div> : null}
               </div>
             ) : null}
@@ -140,10 +139,11 @@ export default function AiCasePreview({ cases, selected, onToggle, onToggleAll, 
       </div>
 
       <div className="ai-row">
-        <Button size="sm" variant="primary" onPress={onCommit} isDisabled={busy}>
+        <Button size="sm" variant="primary" onPress={onCommit} isDisabled={busy || blocked}>
           写入所选用例
         </Button>
         <Chip size="sm" variant="soft">{selected.size} 条待写入</Chip>
+        {blocked ? <span className="ai-tip ai-warn-inline">{blocked}</span> : null}
       </div>
     </div>
   );

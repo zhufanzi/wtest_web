@@ -2500,6 +2500,10 @@ body.sb-anim .page-card {
   border: 1px solid rgba(0, 0, 0, .07);
 }
 
+.ai-warn-inline {
+  color: #b45309;
+  font-size: 12px;
+}
 .ai-tip-warn {
   color: #78350f;
   background: rgba(245, 158, 11, .1);

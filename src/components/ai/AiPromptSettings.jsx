@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button, TextArea, Chip } from '@heroui/react';
+import { Button, TextArea, Chip, Label, TextField } from '@heroui/react';
 import { apiAiPrompts, apiAiSavePrompt, apiAiResetPrompt } from '../../lib/api.js';
 
 /**
@@ -96,11 +96,11 @@ export default function AiPromptSettings({ actions }){
             <div className="ai-vars">
               {meta.vars.map(v => <Chip key={v} size="sm" variant="soft">{`{` + v + `}`}</Chip>)}
             </div>
-            <TextArea
-              rows={8}
-              value={draft[t.type] || ''}
-              onValueChange={v => setDraft(d => ({ ...d, [t.type]: v }))}
-            />
+            {/* TextArea 必须受 TextField 管辖，否则 value/onValueChange 被忽略 → 无法编辑 */}
+            <TextField value={draft[t.type] || ''} onChange={v => setDraft(d => ({ ...d, [t.type]: v }))}>
+              <Label>{meta.label + '模板'}</Label>
+              <TextArea rows={8} />
+            </TextField>
             <div className="ai-row">
               <Button size="sm" variant="primary" onPress={() => save(t.type)} isDisabled={busy}>保存</Button>
               {!t.isDefault ? (

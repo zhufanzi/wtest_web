@@ -47,6 +47,18 @@ const MODES = [
   { id: 'deep', label: '深度生成', hint: 'testgen 多智能体：需求分析 → 人工评审 → 分批生成' },
 ];
 
+/**
+ * 映射 + 归一 + 剔除空壳用例。
+ *
+ * 连步骤和预期都为空的条目无法执行，留在列表里只会让用户在 25 条里逐条补，
+ * 直接剔除并报数更实际；只有一边为空时保留，交给预览里的「编辑」补齐。
+ */
+function buildUsableCases(items) {
+  const mapped = toPlatformCases(items).map(normalizeCaseForWrite);
+  const usable = mapped.filter(c => c.steps || c.expected);
+  return { usable, dropped: mapped.length - usable.length };
+}
+
 /** 把流式返回的文本解析成用例数组（兼容对象/数组两种形态）。 */
 function parseCases(text) {
   let value = text;
@@ -191,10 +203,13 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
       } else {
         // 生成即归一化：让预览里的优先级/编号/步骤形态就是最终落盘的形态，
         // 避免「预览报优先级非法、写入却成功了」这种自相矛盾的反馈。
-        const mapped = toPlatformCases(list).map(normalizeCaseForWrite);
-        setCases(mapped);
-        setSelected(new Set(mapped.map((_c, i) => i)));
-        setNotice({ type: 'ok', text: `已生成 ${mapped.length} 条用例，确认无误后点「写入所选用例」保存到 ${resolvedTarget ? resolvedTarget.label : '所选位置'}。` });
+        const { usable, dropped } = buildUsableCases(list);
+        setCases(usable);
+        setSelected(new Set(usable.map((_c, i) => i)));
+        setNotice({
+          type: dropped ? 'warn' : 'ok',
+          text: `已生成 ${usable.length} 条用例${dropped ? `（另有 ${dropped} 条模型未给出步骤与预期，已剔除）` : ''}，确认无误后点「写入所选用例」保存到 ${resolvedTarget ? resolvedTarget.label : '所选位置'}。`,
+        });
       }
     } catch (error) {
       actions.toast(error.message || '生成失败', 'danger');
@@ -320,18 +335,26 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
     setStage('正在读取生成的用例…');
     try {
       const res = await apiTestgenCases(reqId);
-      const mapped = toPlatformCases(res.items || []).map(normalizeCaseForWrite);
-      setCases(mapped);
-      setSelected(new Set(mapped.map((_c, i) => i)));
+      const { usable, dropped } = buildUsableCases(res.items || []);
+      setCases(usable);
+      setSelected(new Set(usable.map((_c, i) => i)));
       setBusy(false);
       setStage('');
-      setNotice({ type: 'ok', text: `已生成 ${mapped.length} 条用例，确认无误后点「写入所选用例」保存到 ${resolvedTarget ? resolvedTarget.label : '所选位置'}。` });
+      setNotice({
+        type: dropped ? 'warn' : 'ok',
+        text: `已生成 ${usable.length} 条用例${dropped ? `（另有 ${dropped} 条未给出步骤与预期，已剔除）` : ''}，确认无误后点「写入所选用例」保存到 ${resolvedTarget ? resolvedTarget.label : '所选位置'}。`,
+      });
     } catch (error) {
       setBusy(false);
       setStage('');
       actions.toast(error.message || '读取用例失败', 'danger');
     }
   };
+
+  /** 预览里就地编辑：真实写回 cases，保证「编辑后写入」落的是改过的内容。 */
+  const editCase = React.useCallback((index, key, value) => {
+    setCases(prev => prev.map((c, i) => (i === index ? { ...c, [key]: value } : c)));
+  }, []);
 
   /* ---------- 入库 ---------- */
   const commit = async () => {
@@ -517,6 +540,7 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
           onToggle={toggle}
           onToggleAll={(checked) => setAllSelected(cases, checked)}
           onCommit={commit}
+          onEdit={editCase}
           busy={busy}
         />
       ) : null}

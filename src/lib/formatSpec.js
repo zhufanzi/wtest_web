@@ -11,7 +11,11 @@
 
 import { HDR_FULL } from './constants.js';
 import { normPriority, normStatus } from './csv.js';
-import { toNumberedText } from './testgenMap.js';
+// 编号归一与用例映射共用同一份实现：两处各写一套迟早分叉
+// （同一条用例在预览里是一种编号、落盘后变成另一种）。
+import { normalizeNumberedText } from './testgenMap.js';
+
+export { normalizeNumberedText };
 
 export const FORMAT_VERSION = 2;
 
@@ -56,29 +60,6 @@ const SINGLE_LINE_KEYS = ['product', 'module', 'req', 'scenario', 'name', 'preco
 /** 把可能有换行的值压成单行。 */
 export function toSingleLine(value) {
   return String(value == null ? '' : value).replace(/\r\n|\r|\n/g, ' ').replace(/\s+/g, ' ').trim();
-}
-
-/**
- * 编号文本归一：把「1、」「1)」「①」「- 」等都改成平台约定的「1. 」并重新连续编号。
- * 已经规范的文本原样返回（幂等，重复调用不会变成「1. 1. x」）。
- */
-export function normalizeNumberedText(value) {
-  const raw = Array.isArray(value) ? toNumberedText(value) : String(value == null ? '' : value);
-  const lines = raw
-    .replace(/\r\n|\r/g, '\n')
-    .split('\n')
-    .map(line => line.trim())
-    .filter(Boolean);
-  if (!lines.length) return '';
-  const stripped = lines.map(line => line
-    .replace(/^[0-9]+\s*[.．、:：)）]\s*/, '')
-    .replace(/^[（(]\s*[0-9]+\s*[)）]\s*/, '')
-    .replace(/^[-–—*·]\s*/, '')
-    .trim());
-  return stripped
-    .map((text, i) => (text ? `${i + 1}. ${text}` : ''))
-    .filter(Boolean)
-    .join('\n');
 }
 
 /** 统计编号文本的条目数，用于「步骤与预期条数不一致」提示。 */
