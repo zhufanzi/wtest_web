@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button, Input, Select, ListBox, ListBoxItem, Label, Chip } from '@heroui/react';
+import { Button, Input, Select, ListBox, ListBoxItem, Label, Chip, TextField } from '@heroui/react';
 import {
   apiAiLlmConfigs, apiAiCreateLlmConfig, apiAiDeleteLlmConfig,
   apiAiSetDefaultLlmConfig, apiAiTestLlmConfig,
@@ -109,12 +109,19 @@ export default function AiLlmSettings({ actions }){
             <Label>配置名称</Label>
             <Input placeholder="如：我的 DeepSeek" />
           </TextField>
-          <TextField value={form.provider} onChange={v => set('provider', v)}>
+          <Select
+            aria-label="提供商"
+            selectedKey={form.provider}
+            onSelectionChange={k => set('provider', String(k))}
+          >
             <Label>提供商</Label>
-            <Select>
-              {providers.map(p => <ListBoxItem key={p.id} id={p.id}>{p.label}</ListBoxItem>)}
-            </Select>
-          </TextField>
+            <Select.Trigger><Select.Value/><Select.Indicator/></Select.Trigger>
+            <Select.Popover>
+              <ListBox>
+                {providers.map(p => <ListBoxItem key={p.id} id={p.id}>{p.label}</ListBoxItem>)}
+              </ListBox>
+            </Select.Popover>
+          </Select>
           <TextField value={form.modelId} onChange={v => set('modelId', v)}>
             <Label>模型 ID</Label>
             <Input placeholder="如：deepseek-chat" />

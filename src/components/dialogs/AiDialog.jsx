@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button, Tabs, Tab } from '@heroui/react';
+import { Tabs } from '@heroui/react';
 import DialogShell, { DialogButton } from './DialogShell.jsx';
 import { useApp } from '../../app/AppProvider.jsx';
 import { useToast } from '../../app/AppProvider.jsx';
@@ -107,19 +107,24 @@ export default function AiDialog({ dialog, actions }){
       }
     >
       <Tabs selectedKey={tab} onSelectionChange={k => setTab(String(k))}>
-        <Tab key="generate" title="生成">
+        <Tabs.List>
+          <Tabs.Tab id="generate">生成</Tabs.Tab>
+          <Tabs.Tab id="models">模型设置</Tabs.Tab>
+          <Tabs.Tab id="prompts">提示词</Tabs.Tab>
+        </Tabs.List>
+        <Tabs.Panel id="generate">
           <AiWorkspace
             actions={actions}
             target={target}
             onCasesReady={commitCases}
           />
-        </Tab>
-        <Tab key="models" title="模型设置">
+        </Tabs.Panel>
+        <Tabs.Panel id="models">
           <AiLlmSettings actions={actions} />
-        </Tab>
-        <Tab key="prompts" title="提示词">
+        </Tabs.Panel>
+        <Tabs.Panel id="prompts">
           <AiPromptSettings actions={actions} />
-        </Tab>
+        </Tabs.Panel>
       </Tabs>
     </DialogShell>
   );

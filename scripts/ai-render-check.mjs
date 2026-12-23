@@ -1,12 +1,13 @@
 /**
- * AI 组件渲染冒烟测试。
+ * AI 组件 SSR 渲染冒烟检查。
  *
- * 目的：捕获组件级的运行时错误（JSX 模板字面量被误解析、导入路径错误、
- * props 契约不匹配等）——这些在 vite build 阶段不会暴露，只在渲染时炸。
+ * 覆盖：组件能否渲染、关键文案是否出现、用例校验提示是否正确。
+ * 注意：SSR 不执行 react-aria 的 collection 逻辑，「Tabs/Select 结构错误」
+ * 这类问题 SSR 抓不到——那由 ai-client-render-check.mjs（jsdom）负责。
  *
- * 运行（Node 无法直接加载 .jsx，需先经 vite 转译）：
- *   npx vite build --ssr scripts/ai-render-check.mjs --outDir .tmp-ai-check
- *   node .tmp-ai-check/ai-render-check.js
+ * 运行：
+ *   npx vite build --ssr scripts/ai-render-check.mjs --outDir .tmp-ssr
+ *   node .tmp-ssr/ai-render-check.js
  */
 import React from 'react';
 import { renderToString } from 'react-dom/server';
@@ -29,7 +30,7 @@ const AiLlmSettings = (await import('../src/components/ai/AiLlmSettings.jsx')).d
 const AiPromptSettings = (await import('../src/components/ai/AiPromptSettings.jsx')).default;
 
 const strip = (h) => String(h).replace(/<!--[\s\S]*?-->/g, '');
-const actions = { toast: () => {}, confirm: () => {}, openDialog: () => {}, closeDialog: () => {} };
+const actions = { toast: () => {}, confirm: () => {}, openDialog: () => {}, closeDialog: () => {}, writeFileToPath: async () => true };
 const wrap = (el) => React.createElement(AuthProvider, null, React.createElement(AppProvider, null, el));
 
 const results = [];
