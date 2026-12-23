@@ -46,11 +46,13 @@ const check = (name, fn) => {
 };
 
 const wsHtml = check('AiWorkspace 渲染', () => React.createElement(AiWorkspace, {
-  actions, target: { rel: '项目/平台/文件.csv' }, onCasesReady: () => {},
+  actions, initialTarget: null, onCommitCases: async () => ({ ok: true }),
 }));
 results.push(['AiWorkspace 含快速/深度模式', wsHtml.includes('快速生成') && wsHtml.includes('深度生成')]);
 results.push(['AiWorkspace 含需求输入区', wsHtml.includes('需求标题') && wsHtml.includes('上传需求文档')]);
-results.push(['AiWorkspace 显示落点', wsHtml.includes('项目/平台/文件.csv')]);
+results.push(['AiWorkspace 有生成位置区块', wsHtml.includes('生成位置')]);
+results.push(['AiWorkspace 位置未选时给出提示', wsHtml.includes('尚未选择生成位置')]);
+results.push(['AiWorkspace 有选择位置按钮', wsHtml.includes('选择位置')]);
 
 const pvHtml = check('AiCasePreview 渲染', () => React.createElement(AiCasePreview, {
   cases: [{ name: '登录成功', module: '登录', steps: '1. 输入', expected: '1. 成功', priority: 'P1' }],

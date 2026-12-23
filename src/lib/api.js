@@ -91,6 +91,10 @@ export function apiAiListModels(payload){
   return aiFetch('/llm-configs/models', { method: 'POST', body: JSON.stringify(payload) });
 }
 
+/* ---- 用例格式规范 ---- */
+/** 读取平台用例格式契约（字段表 / 表头顺序 / 提示词规则全文）。 */
+export function apiAiFormatSpec(){ return aiFetch('/format-spec'); }
+
 /* ---- 提示词模板 ---- */
 export function apiAiPrompts(){ return aiFetch('/prompts'); }
 export function apiAiSavePrompt(type, template){

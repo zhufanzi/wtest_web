@@ -21,8 +21,8 @@ const TEMPLATE_META = {
   },
   case_generation: {
     label: '用例生成',
-    vars: ['requirement_content', 'plan_summary', 'test_points', 'few_shot', 'target_context'],
-    hint: '把测试点转成可执行用例；few_shot 由平台历史用例自动召回注入。',
+    vars: ['requirement_content', 'plan_summary', 'test_points', 'few_shot', 'target_context', 'format_rules'],
+    hint: '把测试点转成可执行用例；few_shot 由平台历史用例自动召回注入，format_rules 为平台格式契约。',
   },
   case_review: {
     label: '用例评审',

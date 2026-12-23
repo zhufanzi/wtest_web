@@ -99,6 +99,18 @@ globalThis.fetch = async (url, init) => {
   if (target.includes('/llm-configs/models')) {
     return new Response(JSON.stringify({ models: [{ id: 'deepseek-chat' }, { id: 'deepseek-reasoner' }] }), { status: 200 });
   }
+  if (target.includes('/format-spec')) {
+    return new Response(JSON.stringify({
+      version: 2,
+      fields: [
+        { key: 'product', label: '所属产品', required: false, rule: '产品名称，可留空' },
+        { key: 'module', label: '所属模块', required: true, rule: '业务模块名' },
+      ],
+      headers: ['所属产品', '所属模块'],
+      rulesText: '## 输出格式硬性要求\n1. 只输出 JSON 数组。',
+      priorityValues: ['P0', 'P1', 'P2'],
+    }), { status: 200 });
+  }
   if (target.includes('/llm-configs/providers')) {
     return new Response(JSON.stringify({ providers: [
       { id: 'deepseek', label: 'DeepSeek', base_url: 'https://api.deepseek.com/v1' },
@@ -148,6 +160,32 @@ if (collectionErrors.length) {
 console.log('总错误条数: ' + messages.length);
 console.log('--- 前 5 条错误（判断是环境限制还是产品缺陷）---');
 messages.slice(0, 5).forEach((m, i) => console.log(String(i+1) + '. ' + m.slice(0, 180)));
+
+// 生成位置：应显示路径；未指定时给出明确提示（本次需求）
+try {
+  const text0 = document.body.textContent || '';
+  const hasLocTitle = text0.includes('生成位置');
+  const hasPickerBtn = Boolean(Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').trim() === '选择位置'));
+  console.log((hasLocTitle ? 'PASS' : 'FAIL') + ' - 工作台有「生成位置」区块');
+  console.log((hasPickerBtn ? 'PASS' : 'FAIL') + ' - 有「选择位置」按钮');
+  if (!hasLocTitle || !hasPickerBtn) ok = false;
+
+  // 点开选择位置，应出现级联器（项目列）
+  const pickBtn = Array.from(document.querySelectorAll('button')).find(b => (b.textContent || '').trim() === '选择位置');
+  if (pickBtn) {
+    pickBtn.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 200));
+    const pickerHtml = document.querySelector('.ai-loc-picker');
+    const text1 = document.body.textContent || '';
+    console.log((pickerHtml ? 'PASS' : 'FAIL') + ' - 点开后渲染级联器');
+    console.log((text1.includes('项目') ? 'PASS' : 'FAIL') + ' - 级联器有项目列');
+    if (!pickerHtml) ok = false;
+  }
+} catch (e) {
+  console.log('FAIL - 生成位置检查异常: ' + e.message.slice(0, 140));
+  ok = false;
+}
+
 
 // 切到「模型设置」并展开表单，确认提供商下拉有可选项（本次报错的直接场景）
 try {
@@ -248,6 +286,51 @@ try {
   }
 } catch (e) {
   console.log('FAIL - 模型设置交互异常: ' + e.message.slice(0, 160));
+  ok = false;
+}
+
+
+// 格式规则页：契约由后端返回时展示字段表/表头自检/规则全文/CSV 样例
+try {
+  const clickTab = (label) => {
+    const tab = Array.from(document.querySelectorAll('[role="tab"]')).find(t => (t.textContent || '').includes(label));
+    if (tab) tab.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+    return Boolean(tab);
+  };
+  const foundTab = clickTab('格式规则');
+  await new Promise((r) => setTimeout(r, 200));
+  const body = () => document.body.textContent || '';
+  const checks4 = {
+    '有「格式规则」标签': foundTab,
+    '展示契约版本': /契约 v\d+/.test(body()),
+    '字段表有列头': Boolean(document.querySelector('.ai-format-table')),
+    '字段表渲染了后端返回的字段': body().includes('所属模块') && body().includes('业务模块名'),
+    '规则全文已展示': body().includes('输出格式硬性要求'),
+    'CSV 样例已展示': Boolean(document.querySelectorAll('.ai-format-rules').length >= 2),
+    '表头顺序自检已给出结论': body().includes('与平台 CSV 表头一致') || body().includes('与平台 CSV 表头不一致'),
+  };
+  for (const [k4, v4] of Object.entries(checks4)) {
+    console.log((v4 ? 'PASS' : 'FAIL') + ' - ' + k4);
+    if (!v4) ok = false;
+  }
+
+  // 后端不可用时必须退到兜底副本，而不是空白页
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: 'not found' }), { status: 404 });
+  clickTab('生成');
+  await new Promise((r) => setTimeout(r, 100));
+  clickTab('格式规则');
+  await new Promise((r) => setTimeout(r, 300));
+  const fallbackChecks = {
+    '接口不可用时退回兜底副本': body().includes('离线兜底副本'),
+    '兜底副本仍展示 15 个字段': document.querySelectorAll('.ai-format-table tbody tr').length === 15,
+  };
+  for (const [k5, v5] of Object.entries(fallbackChecks)) {
+    console.log((v5 ? 'PASS' : 'FAIL') + ' - ' + k5);
+    if (!v5) ok = false;
+  }
+  globalThis.fetch = realFetch;
+} catch (e) {
+  console.log('FAIL - 格式规则页检查异常: ' + e.message.slice(0, 160));
   ok = false;
 }
 

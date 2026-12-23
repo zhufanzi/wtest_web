@@ -2396,3 +2396,113 @@ body.sb-anim .page-card {
 /* 配置行的标题里嵌了「默认」标签，需要一点间距 */
 .ai-cfg-main b .chip,
 .ai-cfg-main b > *:not(:first-child) { margin-left: 6px; }
+
+/* 生成位置：让用户清楚用例最终写到哪 */
+.ai-loc {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid rgba(0, 0, 0, .08);
+  border-radius: 12px;
+  background: rgba(10, 124, 255, .03);
+}
+.ai-loc-path {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #12203a;
+  word-break: break-all;
+}
+.ai-loc-missing { color: #b45309; font-weight: 500; }
+.ai-loc-picker { max-height: 260px; overflow: auto; }
+
+/* 生成/写入结果提示：常驻显示，避免 toast 消失后用户错过 */
+.ai-notice {
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  word-break: break-all;
+}
+.ai-notice-ok {
+  color: #14532d;
+  background: rgba(22, 163, 74, .1);
+  border: 1px solid rgba(22, 163, 74, .3);
+}
+.ai-notice-err {
+  color: #7f1d1d;
+  background: rgba(220, 38, 38, .08);
+  border: 1px solid rgba(220, 38, 38, .28);
+}
+.ai-notice-warn {
+  color: #78350f;
+  background: rgba(245, 158, 11, .1);
+  border: 1px solid rgba(245, 158, 11, .32);
+}
+
+/* 格式规则页：字段表 + 表头顺序 + 规则全文 */
+.ai-format-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.ai-format-table th,
+.ai-format-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid rgba(0, 0, 0, .07);
+  text-align: left;
+  vertical-align: top;
+}
+.ai-format-table th {
+  font-weight: 600;
+  color: var(--muted);
+  background: rgba(0, 0, 0, .02);
+  white-space: nowrap;
+}
+.ai-format-table code {
+  font-size: 11.5px;
+  color: #0b5cad;
+}
+.ai-req { color: #b91c1c; font-weight: 600; }
+.ai-opt { color: var(--muted); }
+
+.ai-format-headers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+.ai-header-chip {
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: #12203a;
+  background: rgba(10, 124, 255, .07);
+  border: 1px solid rgba(10, 124, 255, .18);
+  white-space: nowrap;
+}
+.ai-header-bad {
+  color: #7f1d1d;
+  background: rgba(220, 38, 38, .08);
+  border-color: rgba(220, 38, 38, .3);
+}
+
+.ai-format-rules {
+  max-height: 240px;
+  overflow: auto;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: rgba(0, 0, 0, .035);
+  border: 1px solid rgba(0, 0, 0, .07);
+}
+
+.ai-tip-warn {
+  color: #78350f;
+  background: rgba(245, 158, 11, .1);
+  border-radius: 8px;
+  padding: 7px 10px;
+}

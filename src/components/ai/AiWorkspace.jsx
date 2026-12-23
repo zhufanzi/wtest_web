@@ -6,7 +6,31 @@ import {
   apiTestgenConfirm, apiTestgenCases, apiAiCreateRequirement,
 } from '../../lib/api.js';
 import { toPlatformCases } from '../../lib/testgenMap.js';
+import { normalizeCaseForWrite, validateCaseFormat } from '../../lib/formatSpec.js';
 import AiCasePreview from './AiCasePreview.jsx';
+import PathCascader from '../dialogs/PathCascader.jsx';
+import { findProject, findPlatform, findFile } from '../../lib/model.js';
+import { encSeg, dirNamesOfVid } from '../../lib/diff.js';
+
+/** 把侧栏选中结构转成级联器 value 编码。 */
+function toCascaderValue(sel) {
+  if (!sel || !sel.prid) return '';
+  if (sel.fid) return 'f:' + sel.prid + ':' + (sel.pid || '') + ':' + (sel.vid || '') + ':' + sel.fid;
+  if (sel.vid) return 'v:' + sel.prid + ':' + (sel.pid || '') + ':' + sel.vid;
+  if (sel.pid) return 'p:' + sel.prid + ':' + sel.pid;
+  return 'pr:' + sel.prid;
+}
+
+/** 解析级联器 value。 */
+function parseCascaderValue(value) {
+  const seg = String(value || '').split(':');
+  const kind = seg[0];
+  if (kind === 'pr') return { prid: seg[1] || null, pid: null, vid: null, fid: null };
+  if (kind === 'p') return { prid: seg[1] || null, pid: seg[2] || null, vid: null, fid: null };
+  if (kind === 'v') return { prid: seg[1] || null, pid: seg[2] || null, vid: seg[3] || null, fid: null };
+  if (kind === 'f') return { prid: seg[1] || null, pid: seg[2] || null, vid: seg[3] || null, fid: seg[4] || null };
+  return { prid: null, pid: null, vid: null, fid: null };
+}
 
 /**
  * AI 工作台：需求输入 → 生成 → 预览 → 入库。
@@ -36,7 +60,7 @@ function parseCases(text) {
   return [];
 }
 
-export default function AiWorkspace({ actions, target, onCasesReady }){
+export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
   const { domain } = useApp();
   const [mode, setMode] = React.useState('quick');
   const [title, setTitle] = React.useState('');
@@ -55,9 +79,53 @@ export default function AiWorkspace({ actions, target, onCasesReady }){
 
   React.useEffect(() => () => { if (pollRef.current) clearInterval(pollRef.current); }, []);
 
-  const targetLabel = target && target.rel
-    ? target.rel
-    : '（未指定落点，将使用所选文件所在位置）';
+  /* ---------- 生成位置 ---------- */
+  // 初始值取自侧栏当前选中（用户在左侧点过文件/目录时直接延续，避免重复选择）
+  const [selValue, setSelValue] = React.useState(() => toCascaderValue(initialTarget));
+  const [newFileName, setNewFileName] = React.useState('');
+  const [showPicker, setShowPicker] = React.useState(false);
+  // 生成/写入后的持久提示：toast 会消失，这里保留在页面上直到下次操作
+  const [notice, setNotice] = React.useState(null);
+
+  /**
+   * 解析当前选择：得到可读路径与实际的写入相对路径。
+   * 选中已有文件时用该文件名；否则用用户填的新文件名。
+   */
+  const resolvedTarget = React.useMemo(() => {
+    const sel = parseCascaderValue(selValue);
+    const pr = findProject(domain, sel.prid);
+    if (!pr) return null;
+    const names = [pr.name];
+    if (sel.pid) {
+      const p = findPlatform(domain, sel.prid, sel.pid);
+      if (p) {
+        names.push(p.name);
+        if (sel.vid) {
+          const dirs = dirNamesOfVid(domain, sel.prid, sel.pid, sel.vid);
+          if (dirs && dirs.length) names.push(...dirs);
+        }
+      }
+    }
+    let file = '';
+    if (sel.fid) {
+      const f = findFile(domain, sel.prid, sel.pid || null, sel.vid || null, sel.fid);
+      if (f) file = f.name;
+    }
+    if (!file) file = newFileName.trim();
+    if (!file) {
+      return { sel, file: '', label: names.join(' / ') + ' / （未填写文件名）', rel: '', missing: true };
+    }
+    return {
+      sel,
+      file,
+      // 展示用：带 .csv，让用户看到实际文件名
+      label: [...names, file + '.csv'].join(' / '),
+      // 传给写入接口的相对路径：**不含扩展名**（writeFileToPath 内部统一补 .csv），
+      // 目录段与文件名分别编码，与平台既有路径规则一致
+      rel: [...names.map(encSeg), encSeg(file)].join('/'),
+      missing: false,
+    };
+  }, [domain, selValue, newFileName]);
 
   const setAllSelected = (list, checked) => {
     setSelected(prev => {
@@ -113,7 +181,7 @@ export default function AiWorkspace({ actions, target, onCasesReady }){
           plan_summary: '（直接依据需求正文生成，未做阶段一分析）',
           test_points: '（覆盖需求的正向、异常、边界、权限、状态流转）',
         },
-        target,
+        target: resolvedTarget ? resolvedTarget.sel : null,
       }, (_delta, accumulated) => {
         setProgressText(accumulated.slice(-400));
       });
@@ -121,10 +189,12 @@ export default function AiWorkspace({ actions, target, onCasesReady }){
       if (!list.length) {
         actions.toast('模型未返回可解析的用例', 'warning');
       } else {
-        const mapped = toPlatformCases(list);
+        // 生成即归一化：让预览里的优先级/编号/步骤形态就是最终落盘的形态，
+        // 避免「预览报优先级非法、写入却成功了」这种自相矛盾的反馈。
+        const mapped = toPlatformCases(list).map(normalizeCaseForWrite);
         setCases(mapped);
         setSelected(new Set(mapped.map((_c, i) => i)));
-        actions.toast(`已生成 ${mapped.length} 条用例`, 'success');
+        setNotice({ type: 'ok', text: `已生成 ${mapped.length} 条用例，确认无误后点「写入所选用例」保存到 ${resolvedTarget ? resolvedTarget.label : '所选位置'}。` });
       }
     } catch (error) {
       actions.toast(error.message || '生成失败', 'danger');
@@ -144,13 +214,13 @@ export default function AiWorkspace({ actions, target, onCasesReady }){
     try {
       // 需求先落平台 D1：testgen 挂掉时草稿仍在平台侧
       const created = await apiAiCreateRequirement({
-        title, content, sourceFile: fileName, target: target || {},
+        title, content, sourceFile: fileName, target: resolvedTarget ? resolvedTarget.sel : {},
       });
       const reqId = created.id;
       setRequirementId(reqId);
 
       const started = await apiTestgenGenerate({
-        title, content, sourceFile: fileName, target: target || {}, requirementId: reqId,
+        title, content, sourceFile: fileName, target: resolvedTarget ? resolvedTarget.sel : {}, requirementId: reqId,
       });
       setTaskId(started.taskId);
       setStage('正在分析需求…');
@@ -250,12 +320,12 @@ export default function AiWorkspace({ actions, target, onCasesReady }){
     setStage('正在读取生成的用例…');
     try {
       const res = await apiTestgenCases(reqId);
-      const mapped = toPlatformCases(res.items || []);
+      const mapped = toPlatformCases(res.items || []).map(normalizeCaseForWrite);
       setCases(mapped);
       setSelected(new Set(mapped.map((_c, i) => i)));
       setBusy(false);
       setStage('');
-      actions.toast(`已生成 ${mapped.length} 条用例`, 'success');
+      setNotice({ type: 'ok', text: `已生成 ${mapped.length} 条用例，确认无误后点「写入所选用例」保存到 ${resolvedTarget ? resolvedTarget.label : '所选位置'}。` });
     } catch (error) {
       setBusy(false);
       setStage('');
@@ -264,10 +334,60 @@ export default function AiWorkspace({ actions, target, onCasesReady }){
   };
 
   /* ---------- 入库 ---------- */
-  const commit = () => {
+  const commit = async () => {
     const picked = cases.filter((_c, i) => selected.has(i));
     if (!picked.length) { actions.toast('请至少选择一条用例', 'warning'); return; }
-    if (onCasesReady) onCasesReady(picked);
+    if (!resolvedTarget || resolvedTarget.missing) {
+      actions.toast('请先选择生成位置并填写文件名', 'warning');
+      setNotice({ type: 'err', text: '尚未指定生成位置：请在「生成位置」里选择项目/目录，并填写文件名。' });
+      return;
+    }
+
+    // 按平台格式契约归一 + 校验（与「格式规则」页展示的是同一份标准）：
+    // 模型常见的 P3 / 数字优先级 / 数组形态步骤 / 单行字段里塞换行，都先在这里修好；
+    // 名称缺失、步骤或预期为空、同批重名这类硬错误直接拦下，不写脏数据进目录树。
+    const normalized = picked.map(normalizeCaseForWrite);
+    const check = validateCaseFormat(normalized);
+    if (check.errors.length) {
+      const head = check.errors.slice(0, 5).join('；');
+      const more = check.errors.length > 5 ? `（共 ${check.errors.length} 处）` : '';
+      setNotice({
+        type: 'err',
+        text: `格式校验未通过，未写入：${head}${more}。请取消勾选问题用例，或到「格式规则」页核对字段要求。`,
+      });
+      actions.toast('格式校验未通过，请检查用例', 'danger');
+      return;
+    }
+    // 条数不一致属于可写入的偏差，提示但不阻断
+    if (check.warnings.length) {
+      setNotice({ type: 'warn', text: '已写入，但仍需人工复核：' + check.warnings.slice(0, 4).join('；') });
+    }
+
+    setBusy(true);
+    try {
+      const result = await onCommitCases(normalized, resolvedTarget);
+      if (result && result.ok) {
+        const added = result.added != null ? result.added : picked.length;
+        const warn = check.warnings.length
+          ? ' ｜ 待复核：' + check.warnings.slice(0, 4).join('；')
+          : '';
+        setNotice({
+          type: check.warnings.length ? 'warn' : 'ok',
+          text: `已写入 ${added} 条用例 → ${resolvedTarget.label}${added < picked.length ? '（重复用例已跳过）' : ''}${warn}`,
+        });
+        actions.toast('用例已保存到平台', 'success');
+      } else {
+        const reason = (result && result.error) || '写入失败';
+        setNotice({ type: 'err', text: '写入失败：' + reason });
+        actions.toast(reason, 'danger');
+      }
+    } catch (error) {
+      const reason = error.message || '写入失败';
+      setNotice({ type: 'err', text: '写入失败：' + reason });
+      actions.toast(reason, 'danger');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const planItems = plan && plan.data && Array.isArray(plan.data.items) ? plan.data.items : [];
@@ -315,8 +435,44 @@ export default function AiWorkspace({ actions, target, onCasesReady }){
           onChange={onPickFile}
         />
         {fileName ? <Chip size="sm" variant="soft">{fileName}</Chip> : null}
-        <span className="ai-target">落点：{targetLabel}</span>
       </div>
+
+      {/* 生成位置：明确告诉用户用例最终写到哪 */}
+      <div className="ai-loc">
+        <div className="ai-panel-title">
+          生成位置
+          <Button size="sm" variant="ghost" onPress={() => setShowPicker(v => !v)} isDisabled={busy}>
+            {showPicker ? '收起' : '选择位置'}
+          </Button>
+        </div>
+        <div className={'ai-loc-path' + (resolvedTarget && !resolvedTarget.missing ? '' : ' ai-loc-missing')}>
+          {resolvedTarget ? resolvedTarget.label : '尚未选择生成位置，请点「选择位置」'}
+        </div>
+
+        {showPicker ? (
+          <div className="ai-loc-picker">
+            <PathCascader
+              projects={domain.projects}
+              value={selValue}
+              onChange={setSelValue}
+              depth="file"
+            />
+          </div>
+        ) : null}
+
+        <div className="ai-row">
+          <TextField value={newFileName} onChange={setNewFileName} isDisabled={busy}>
+            <Label>新文件名（选中已有文件时忽略）</Label>
+            <Input placeholder="如：AI生成-农场通知" />
+          </TextField>
+        </div>
+      </div>
+
+      {notice ? (
+        <div className={'ai-notice ai-notice-' + notice.type}>
+          {notice.text}
+        </div>
+      ) : null}
 
       <div className="ai-row">
         <Button

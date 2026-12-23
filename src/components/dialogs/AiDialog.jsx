@@ -2,73 +2,39 @@ import React from 'react';
 import { Tabs } from '@heroui/react';
 import DialogShell, { DialogButton } from './DialogShell.jsx';
 import { useApp } from '../../app/AppProvider.jsx';
-import { useToast } from '../../app/AppProvider.jsx';
 import AiWorkspace from '../ai/AiWorkspace.jsx';
 import AiLlmSettings from '../ai/AiLlmSettings.jsx';
 import AiPromptSettings from '../ai/AiPromptSettings.jsx';
-import { findProject, findPlatform, findVersion, findFile } from '../../lib/model.js';
-import { relPathOfFile } from '../../lib/diff.js';
+import AiFormatRules from '../ai/AiFormatRules.jsx';
+import { findFile } from '../../lib/model.js';
 import { toCSV, ensureCaseNos } from '../../lib/csv.js';
 
 /**
- * AI 弹窗：把生成结果写进平台既有的目录树。
+ * AI 弹窗：生成结果写入平台目录树。
  *
- * 落库策略（复用平台既有 CSV 契约）：
- *   - 目标文件已存在 → 读出原用例、按名称去重合并后整份覆写；
- *   - 目标文件不存在 → 新建文件并写入。
- * 这样 AI 产物与手工导入/Agent 上传的用例在平台里完全同构。
+ * 落点由 AiWorkspace 的「生成位置」决定（项目/平台/版本目录 + 文件名），
+ * 这里只负责实际的写入与去重合并：
+ *   - 选中已有文件 → 与其原用例按名称去重后整份覆写；
+ *   - 选了目录 + 新文件名 → 新建文件。
+ * 写入后弹窗不自动关闭，让用户看到「已写入 N 条 → 路径」的确认提示。
  */
 export default function AiDialog({ dialog, actions }){
-  const { domain, useServer } = useApp();
-  const toast = useToast();
+  const { domain } = useApp();
   const [tab, setTab] = React.useState('generate');
 
-  // 落点：优先用当前选中的文件；否则用当前选中的目录；再否则不指定
-  const target = React.useMemo(() => {
-    const sel = dialog.target || null;
-    if (!sel) return null;
-    const pr = findProject(domain, sel.prid);
-    if (!pr) return null;
-    const parts = { project: pr.name };
-    if (sel.pid) {
-      const p = findPlatform(domain, sel.prid, sel.pid);
-      if (p) {
-        parts.platform = p.name;
-        if (sel.vid) {
-          const v = findVersion(domain, sel.prid, sel.pid, sel.vid);
-          if (v) parts.version = v.name;
-        }
-      }
-    }
-    if (sel.fid) {
-      const f = findFile(domain, sel.prid, sel.pid || null, sel.vid || null, sel.fid);
-      if (f) {
-        parts.file = f.name;
-        const rel = relPathOfFile(domain, sel.prid, sel.pid || null, sel.vid || null, sel.fid, findFile);
-        if (rel) parts.rel = rel;
-      }
-    }
-    return parts;
-  }, [domain, dialog.target]);
-
   /**
-   * 写入用例：合并到目标文件或新建文件。
-   * 目录不存在时先 mkdir（平台接口 /api/mkdir 会按路径逐级创建）。
+   * 写入用例。
+   * @param {Array} cases 待写入的平台用例
+   * @param {object} tgt AiWorkspace 解析出的落点 {sel, rel, label, file}
+   * @returns {Promise<{ok:boolean, added?:number, error?:string}>}
    */
-  const commitCases = async (cases) => {
-    if (!target) {
-      actions.toast('请先在左侧选择一个用例文件或目录作为落点', 'warning');
-      return;
-    }
-    if (!target.file) {
-      actions.toast('请选择一个具体的用例文件作为落点', 'warning');
-      return;
-    }
+  const commitCases = React.useCallback(async (cases, tgt) => {
+    if (!tgt || !tgt.rel) return { ok: false, error: '没有可用的生成位置' };
     try {
-      const rel = target.rel;
-      const relPath = rel.replace(/\.csv$/i, '');
-      // 已存在则合并
-      const existing = dialog.existingCases || [];
+      // 目标是已有文件则先取回原用例，按名称去重合并，避免覆盖手工维护的内容
+      const existing = tgt.sel && tgt.sel.fid
+        ? (findFile(domain, tgt.sel.prid, tgt.sel.pid || null, tgt.sel.vid || null, tgt.sel.fid)?.cases || [])
+        : [];
       const names = new Set(existing.map(c => String(c.name || '').trim()));
       const merged = [...existing];
       let added = 0;
@@ -80,19 +46,19 @@ export default function AiDialog({ dialog, actions }){
         added++;
       }
       if (!added) {
-        actions.toast('所选用例已全部存在于目标文件，未重复写入', 'warning');
-        return;
+        return { ok: false, added: 0, error: '所选用例在目标文件中都已存在，未重复写入' };
       }
       ensureCaseNos(merged);
       const csv = toCSV(merged.map(c => ({ c })), true);
-      const ok = await actions.writeFileToPath(relPath, csv);
-      if (!ok) throw new Error('写入失败');
-      actions.toast(`已写入 ${added} 条用例到 ${rel}`, 'success');
-      actions.closeDialog();
+      // rel 形如 "项目/平台/版本/文件名.csv"，接口需要不带扩展名的路径
+      const relNoExt = tgt.rel.replace(/\.csv$/i, '');
+      const ok = await actions.writeFileToPath(relNoExt, csv);
+      if (!ok) return { ok: false, error: '写入文件失败，请检查登录状态后重试' };
+      return { ok: true, added };
     } catch (error) {
-      actions.toast(error.message || '写入用例失败', 'danger');
+      return { ok: false, error: error.message || '写入失败' };
     }
-  };
+  }, [domain, actions]);
 
   return (
     <DialogShell
@@ -100,23 +66,20 @@ export default function AiDialog({ dialog, actions }){
       maxWidth={900}
       height="86vh"
       className="ai-dialog"
-      footer={
-        <>
-          <DialogButton onPress={actions.closeDialog}>关闭</DialogButton>
-        </>
-      }
+      footer={<DialogButton onPress={actions.closeDialog}>关闭</DialogButton>}
     >
       <Tabs selectedKey={tab} onSelectionChange={k => setTab(String(k))}>
         <Tabs.List>
           <Tabs.Tab id="generate">生成</Tabs.Tab>
           <Tabs.Tab id="models">模型设置</Tabs.Tab>
           <Tabs.Tab id="prompts">提示词</Tabs.Tab>
+          <Tabs.Tab id="format">格式规则</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel id="generate">
           <AiWorkspace
             actions={actions}
-            target={target}
-            onCasesReady={commitCases}
+            initialTarget={dialog.target}
+            onCommitCases={commitCases}
           />
         </Tabs.Panel>
         <Tabs.Panel id="models">
@@ -124,6 +87,9 @@ export default function AiDialog({ dialog, actions }){
         </Tabs.Panel>
         <Tabs.Panel id="prompts">
           <AiPromptSettings actions={actions} />
+        </Tabs.Panel>
+        <Tabs.Panel id="format">
+          <AiFormatRules actions={actions} />
         </Tabs.Panel>
       </Tabs>
     </DialogShell>
