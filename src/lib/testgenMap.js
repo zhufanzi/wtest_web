@@ -20,6 +20,25 @@ export const DEFAULT_STATUS = '未执行';
  * 把数组转成平台的编号换行字符串。
  * 空数组返回空串（不是 "undefined"），避免写进 CSV 后出现脏数据。
  */
+/**
+ * 从一个「步骤/预期」对象里取出真正的文本。
+ *
+ * 模型对单条步骤的对象化写法五花八门：{text}、{action}、{description}、
+ * {step:'进入页面'}、{步骤:'...'}，甚至 {step:1, action:'进入页面'} 混排。
+ * 只认 text/content/value 会把后者整片丢成空字符串——正是「只有名称没有步骤」的来源之一。
+ */
+function objectText(item) {
+  const prefer = ['text', 'content', 'action', 'description', 'detail', 'title', 'name', 'value',
+    '操作', '步骤', '内容', '描述'];
+  for (const key of prefer) {
+    const v = item[key];
+    if (v !== undefined && v !== null && typeof v !== 'object' && String(v).trim()) return String(v).trim();
+  }
+  // 兜底：取对象里最后一个非空字符串（顺序字段名可能不在白名单里）
+  const strings = Object.values(item).filter(v => typeof v === 'string' && v.trim());
+  return strings.length ? strings[strings.length - 1].trim() : '';
+}
+
 export function toNumberedText(value) {
   const list = Array.isArray(value)
     ? value
@@ -28,10 +47,13 @@ export function toNumberedText(value) {
     .map(item => {
       if (item === null || item === undefined) return '';
       if (typeof item === 'string') return item.trim();
-      // 少数情况下模型会返回 {text: "..."} 之类的对象
       if (typeof item === 'object') {
-        const text = item.text ?? item.content ?? item.value ?? item.step ?? '';
-        return String(text).trim();
+        // 对象里可能还嵌着数组（{steps:[...]}），先摊平再取文本
+        const nested = ['steps', 'items', 'list', '步骤']
+          .map(k => item[k])
+          .find(v => Array.isArray(v) && v.length);
+        if (nested) return toNumberedText(nested);
+        return objectText(item);
       }
       return String(item).trim();
     })
@@ -49,7 +71,16 @@ export function toNumberedText(value) {
  * 两种情况都过这一个函数，避免出现「1. 1. 进入页面」这种重复编号。
  */
 export function normalizeNumberedText(value) {
-  const raw = Array.isArray(value) ? toNumberedText(value) : String(value == null ? '' : value);
+  let input = value;
+  if (input && typeof input === 'object' && !Array.isArray(input)) {
+    // 形如 {"1":"进入页面","2":"提交"} 的映射形态按数字键排序后当数组处理；
+    // 其它对象（{step,action}）交给 toNumberedText 走对象取文本。
+    const keys = Object.keys(input);
+    input = keys.length && keys.every(k => /^[0-9]+$/.test(k))
+      ? keys.slice().sort((a, b) => Number(a) - Number(b)).map(k => input[k])
+      : [input];
+  }
+  const raw = Array.isArray(input) ? toNumberedText(input) : String(input == null ? '' : input);
   const lines = raw
     .replace(/\r\n|\r/g, '\n')
     .split('\n')
@@ -79,6 +110,44 @@ function pick() {
   return '';
 }
 
+/** 键名归一：去掉大小写、空格、下划线、连字符与常见标点，便于「按语义找键」。 */
+function normKey(key) {
+  return String(key == null ? '' : key).toLowerCase().replace(/[\s_\-·.、:：()（）\[\]]/g, '');
+}
+
+/** 判断一个值是否「有内容」（空串/空数组/全空对象都算没有）。 */
+function isFilled(value) {
+  if (value === undefined || value === null) return false;
+  if (typeof value === 'string') return Boolean(value.trim());
+  if (Array.isArray(value)) return value.some(v => isFilled(v));
+  if (typeof value === 'object') return Object.keys(value).length > 0;
+  return true;
+}
+
+/**
+ * 取值：先按精确字段名，再按关键词包含（都在归一化后的键名上比较）。
+ *
+ * 为什么必须模糊：模型对同义字段的写法极不稳定——steps / test_steps / testSteps /
+ * 步骤 / 操作步骤 / testProcedure 都出现过，精确匹配一旦对不上，整列就落成空串。
+ * 这就是「生成结果 24 条全缺步骤与预期」的根因形态：名称、模块、优先级对得上，
+ * 唯独这两列被静默丢空。
+ */
+function pickField(source, names = [], keywords = []) {
+  if (!source || typeof source !== 'object') return '';
+  for (const name of names) {
+    if (isFilled(source[name])) return source[name];
+  }
+  const keys = Object.keys(source);
+  for (const keyword of keywords) {
+    const target = normKey(keyword);
+    if (!target) continue;
+    for (const key of keys) {
+      if (normKey(key).includes(target) && isFilled(source[key])) return source[key];
+    }
+  }
+  return '';
+}
+
 /** 平台优先级归一：P3 → P2，数字/中文优先级统一。 */
 export function toPlatformPriority(priority) {
   return normPriority(priority);
@@ -101,28 +170,45 @@ export function buildNote(source) {
  * @param {object} item testgen /api/cases 的 item
  */
 export function toPlatformCase(item) {
-  const source = item || {};
-  const name = String(source.name || '').trim();
-  const module = String(source.module || '').trim();
+  let source = item || {};
+
+  // 少数模型会把用例再包一层（{case:{...}} / {data:{...}} / {caseInfo:{...}}），
+  // 直接取顶层字段会全空，这里按常见包装键剥一层。
+  if (!isFilled(pickField(source, ['name', 'case_name', 'title'], ['用例名称', '名称', '标题']))) {
+    for (const wrap of ['case', 'caseInfo', 'case_info', 'data', 'item', 'content']) {
+      const nested = source[wrap];
+      if (nested && typeof nested === 'object' && !Array.isArray(nested)
+        && isFilled(pickField(nested, ['name', 'case_name', 'title'], ['用例名称', '名称', '标题']))) {
+        source = nested;
+        break;
+      }
+    }
+  }
+
+  const name = String(pickField(source, ['name', 'case_name', 'title'], ['用例名称', '名称', '标题']) || '').trim();
+  const module = String(pickField(source, ['module', 'module_name'], ['模块']) || '').trim();
   // 场景：平台契约是 scenario，testgen 用 test_point；两者都没有时回退模块名
-  const scenario = String(pick(source.scenario, source.test_point) || '').trim() || module;
+  const scenario = String(pickField(source, ['scenario', 'test_point', 'scene'], ['场景', '测试点']) || '').trim() || module;
   return {
-    product: String(source.product || '').trim(),
+    product: String(pickField(source, ['product', 'product_name'], ['产品']) || '').trim(),
     module,
-    req: String(pick(source.req, source.requirement_clause)).trim(),
+    req: String(pickField(source, ['req', 'requirement_clause', 'requirement'], ['需求']) || '').trim(),
     scenario,
     name,
-    precondition: String(pick(source.precondition, source.preconditions)).trim(),
-    // 两条链路字段名不同：平台提示词输出 steps/expected 纯文本，testgen 输出数组。
-    // 只认 testgen 的名字会把这些用例的步骤与预期整片丢掉（曾经就是「只有名称和优先级」）。
-    steps: normalizeNumberedText(pick(source.steps, source.test_steps)),
-    expected: normalizeNumberedText(pick(source.expected, source.expected_results, source.expectations)),
-    priority: toPlatformPriority(source.priority),
-    type: String(pick(source.type, source.case_type)).trim() || DEFAULT_TYPE,
-    phase: String(source.phase || '').trim() || DEFAULT_PHASE,
+    precondition: String(pickField(source, ['precondition', 'preconditions', 'pre_condition'], ['前置', '前提']) || '').trim(),
+    // 步骤与预期是「内容列」，允许的键名变体最多，按关键词兜底
+    steps: normalizeNumberedText(pickField(source,
+      ['steps', 'test_steps', 'testSteps', 'step', 'procedure'],
+      ['step', '步骤', '操作步骤', '执行步骤'])),
+    expected: normalizeNumberedText(pickField(source,
+      ['expected', 'expected_results', 'expectations', 'expected_result', 'expectedResult'],
+      ['expect', '预期', '期望', '预期结果'])),
+    priority: toPlatformPriority(pickField(source, ['priority', 'priority_level', 'level'], ['优先级', '等级']) || ''),
+    type: String(pickField(source, ['type', 'case_type', 'caseType'], ['类型']) || '').trim() || DEFAULT_TYPE,
+    phase: String(pickField(source, ['phase', 'stage'], ['阶段']) || '').trim() || DEFAULT_PHASE,
     // testgen 的 status 是内部枚举，与平台口径不同，一律按「未执行」入库
     status: DEFAULT_STATUS,
-    note: String(source.note || '').trim() || buildNote(source),
+    note: String(pickField(source, ['note', 'remark', 'remarks'], ['备注', '说明']) || '').trim() || buildNote(source),
     no: 0,
     executedAt: 0,
   };

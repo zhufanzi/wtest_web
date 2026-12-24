@@ -68,7 +68,14 @@ function parseCases(text) {
     try { value = JSON.parse(value); } catch { return []; }
   }
   if (Array.isArray(value)) return value;
-  if (value && Array.isArray(value.cases)) return value.cases;
+  if (!value || typeof value !== 'object') return [];
+  for (const key of ['cases', 'items', 'results']) {
+    if (Array.isArray(value[key])) return value[key];
+  }
+  for (const key of ['data', 'result', 'payload']) {
+    const nested = parseCases(value[key]);
+    if (nested.length) return nested;
+  }
   return [];
 }
 
