@@ -14,11 +14,43 @@ function authHeaders(extra = {}) {
   return headers;
 }
 
-export function apiPutFile(rel,content){ return fetch(api("/api/file?path="+rel),{method:"PUT",headers:authHeaders({"Content-Type":"text/csv;charset=utf-8"}),body:content}).then(r=>r.ok); }
-export function apiDeleteFile(rel){ return fetch(api("/api/file?path="+rel),{method:"DELETE",headers:authHeaders()}).then(r=>r.ok); }
-export function apiDeleteDir(rel){ return fetch(api("/api/dir?path="+rel),{method:"DELETE",headers:authHeaders()}).then(r=>r.ok); }
-export function apiMkdir(rel){ return fetch(api("/api/mkdir?path="+rel),{method:"POST",headers:authHeaders()}).then(r=>r.ok); }
-export function apiRename(from,to,isDir){ return fetch(api("/api/rename"),{method:"POST",headers:authHeaders({"Content-Type":"application/json"}),body:JSON.stringify({from,to,isDir})}).then(r=>r.ok); }
+function pathQuery(rel) {
+  return '?path=' + encodeURIComponent(String(rel || ''));
+}
+async function responseError(response, fallback) {
+  if (response.ok) return null;
+  const detail = await response.text().catch(() => '');
+  return detail.trim() || fallback + '（HTTP ' + response.status + '）';
+}
+export async function apiPutFile(rel,content){
+  const response = await fetch(api('/api/file' + pathQuery(rel)),{method:'PUT',headers:authHeaders({'Content-Type':'text/csv;charset=utf-8'}),body:content});
+  const error = await responseError(response, '文件写入失败');
+  if (error) throw new Error(error);
+  return true;
+}
+export async function apiDeleteFile(rel){
+  const response = await fetch(api('/api/file' + pathQuery(rel)),{method:'DELETE',headers:authHeaders()});
+  const error = await responseError(response, '文件删除失败');
+  if (error) throw new Error(error);
+  return true;
+}
+export async function apiDeleteDir(rel){
+  const response = await fetch(api('/api/dir' + pathQuery(rel)),{method:'DELETE',headers:authHeaders()});
+  const error = await responseError(response, '目录删除失败');
+  if (error) throw new Error(error);
+  return true;
+}
+export async function apiMkdir(rel){
+  const response = await fetch(api('/api/mkdir' + pathQuery(rel)),{method:'POST',headers:authHeaders()});
+  const error = await responseError(response, '目录创建失败');
+  if (error) throw new Error(error);
+  return true;
+}
+export function apiRename(from,to,isDir){ return fetch(api('/api/rename'),{method:'POST',headers:authHeaders({'Content-Type':'application/json'}),body:JSON.stringify({from,to,isDir})}).then(async response=>{
+  const error = await responseError(response, '重命名失败');
+  if (error) throw new Error(error);
+  return true;
+}); }
 export async function apiImportFiles(files,apiKey=''){
   const headers=apiKey?{"Content-Type":"application/json","X-API-Key":apiKey}:authHeaders({"Content-Type":"application/json"});
   const response=await fetch(api("/api/import"),{method:"POST",headers,body:JSON.stringify({files}),redirect:'error'});

@@ -141,7 +141,7 @@ export function useActions(){
       return true;
     }catch(e){
       console.warn('AI 用例写入失败',e);
-      return false;
+      throw e;
     }
   },[domain,useServer,domainDispatch]);
 
