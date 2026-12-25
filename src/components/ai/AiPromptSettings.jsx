@@ -1,5 +1,6 @@
 import React from 'react';
 import { Button, TextArea, Chip, Label, TextField } from '@heroui/react';
+import { WORKFLOW_STAGES } from '../../lib/aiWorkflow.js';
 import { apiAiPrompts, apiAiSavePrompt, apiAiResetPrompt } from '../../lib/api.js';
 
 /**
@@ -24,9 +25,14 @@ const TEMPLATE_META = {
     vars: ['requirement_content', 'plan_summary', 'test_points', 'few_shot', 'target_context', 'format_rules'],
     hint: '把测试点转成可执行用例；few_shot 由平台历史用例自动召回注入，format_rules 为平台格式契约。',
   },
+  case_completion: {
+    label: '场景补漏',
+    vars: ['requirement_content', 'cases_json', 'format_rules'],
+    hint: 'safe-testcase 按十一维度检查遗漏，返回新增用例，补充标识保存在执行备注。',
+  },
   case_review: {
     label: '用例评审',
-    vars: ['cases_json'],
+    vars: ['requirement_content', 'cases_json'],
     hint: '评审已生成用例的可执行性、预期明确性与重复情况。',
   },
 };
@@ -78,6 +84,13 @@ export default function AiPromptSettings({ actions }){
   return (
     <div className="ai-settings">
       <div className="ai-panel-title">提示词模板</div>
+      <div className="ai-panel">
+        <div className="ai-panel-title">Skills 工作流</div>
+        <div className="ai-tip">生成页选择「Skills 工作流」后，按以下顺序调用已保存模板。各阶段传递 JSON，最终按平台 CSV 格式预览和写入。</div>
+        {WORKFLOW_STAGES.map(node => (
+          <div key={node.type} className="ai-tip">{node.label} · {node.skills.join(' + ')}</div>
+        ))}
+      </div>
       <div className="ai-tip">
         变量名不要改动：后端按大括号包裹的变量名替换，缺失变量会导致生成直接报错。
       </div>

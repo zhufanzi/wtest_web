@@ -5,7 +5,8 @@ import {
   apiAiParseDoc, apiAiStream, apiTestgenGenerate, apiTestgenProgress,
   apiTestgenConfirm, apiTestgenCases, apiAiCreateRequirement,
 } from '../../lib/api.js';
-import { toPlatformCases } from '../../lib/testgenMap.js';
+import { buildUsableCases } from '../../lib/aiCases.js';
+import { runCaseWorkflow } from '../../lib/aiWorkflow.js';
 import { normalizeCaseForWrite, validateCaseFormat } from '../../lib/formatSpec.js';
 import AiCasePreview from './AiCasePreview.jsx';
 import PathCascader from '../dialogs/PathCascader.jsx';
@@ -44,20 +45,9 @@ function parseCascaderValue(value) {
 
 const MODES = [
   { id: 'quick', label: '快速生成', hint: '平台内置引擎，一次调用，适合补全与快速起草' },
+  { id: 'workflow', label: 'Skills 工作流', hint: '需求分析 → 计划评审 → 用例生成 → 场景补漏 → 质量评审' },
   { id: 'deep', label: '深度生成', hint: 'testgen 多智能体：需求分析 → 人工评审 → 分批生成' },
 ];
-
-/**
- * 映射 + 归一 + 剔除空壳用例。
- *
- * 连步骤和预期都为空的条目无法执行，留在列表里只会让用户在 25 条里逐条补，
- * 直接剔除并报数更实际；只有一边为空时保留，交给预览里的「编辑」补齐。
- */
-function buildUsableCases(items) {
-  const mapped = toPlatformCases(items).map(normalizeCaseForWrite);
-  const usable = mapped.filter(c => c.steps || c.expected);
-  return { usable, dropped: mapped.length - usable.length };
-}
 
 /** 把流式返回的文本解析成用例数组（兼容对象/数组两种形态）。 */
 function parseCases(text) {
@@ -90,6 +80,7 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
   const [progressText, setProgressText] = React.useState('');
   const [cases, setCases] = React.useState([]);
   const [selected, setSelected] = React.useState(() => new Set());
+  const [workflowReview, setWorkflowReview] = React.useState(null);
   const [plan, setPlan] = React.useState(null);   // testgen Phase1 的测试计划
   const [requirementId, setRequirementId] = React.useState(null);
   const [taskId, setTaskId] = React.useState('');
@@ -210,7 +201,7 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
       } else {
         // 生成即归一化：让预览里的优先级/编号/步骤形态就是最终落盘的形态，
         // 避免「预览报优先级非法、写入却成功了」这种自相矛盾的反馈。
-        const { usable, dropped } = buildUsableCases(list);
+        const { usable, dropped } = buildUsableCases(list, title);
         setCases(usable);
         setSelected(new Set(usable.map((_c, i) => i)));
         setNotice({
@@ -220,6 +211,32 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
       }
     } catch (error) {
       actions.toast(error.message || '生成失败', 'danger');
+    } finally {
+      setBusy(false);
+      setStage('');
+      setProgressText('');
+    }
+  };
+
+  const runWorkflow = async () => {
+    if (!content.trim()) { actions.toast('请先填写或上传需求内容', 'warning'); return; }
+    setBusy(true);
+    setCases([]);
+    setWorkflowReview(null);
+    setNotice(null);
+    try {
+      const result = await runCaseWorkflow({
+        title, content, target: resolvedTarget ? resolvedTarget.sel : null,
+        stream: (payload) => apiAiStream(payload, (_delta, accumulated) => setProgressText(accumulated.slice(-400))),
+        onStage: node => { setStage(node.label + '…'); setProgressText(''); },
+      });
+      setCases(result.cases);
+      setSelected(new Set(result.cases.map((_c, i) => i)));
+      setWorkflowReview(result.results.case_review);
+      setNotice({ type: result.dropped ? 'warn' : 'ok', text: '工作流完成，生成 ' + result.cases.length + ' 条用例，剔除空壳 ' + result.dropped + ' 条，请评审后写入。' });
+    } catch (error) {
+      setNotice({ type: 'err', text: error.message });
+      actions.toast(error.message, 'danger');
     } finally {
       setBusy(false);
       setStage('');
@@ -257,7 +274,7 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
             clearInterval(pollRef.current);
             pollRef.current = null;
             setStage('分析完成，正在读取测试计划…');
-            await loadPlan(reqId, started.taskId);
+            await loadPlan(reqId, started.taskId, title);
           } else if (status === 'failed') {
             clearInterval(pollRef.current);
             pollRef.current = null;
@@ -281,10 +298,10 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
   };
 
   /** 读取 Phase1 测试计划并弹出评审。 */
-  const loadPlan = async (reqId, tid) => {
+  const loadPlan = async (reqId, tid, requirementTitle) => {
     try {
       const res = await apiTestgenAnalysis(reqId);
-      setPlan({ data: res.analysis, requirementId: reqId, taskId: tid });
+      setPlan({ data: res.analysis, requirementId: reqId, taskId: tid, requirementTitle });
     } catch (error) {
       setBusy(false);
       setStage('');
@@ -314,7 +331,7 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
           if (status === 'completed' || status === 'finished') {
             clearInterval(pollRef.current);
             pollRef.current = null;
-            await loadCases(plan.requirementId);
+            await loadCases(plan.requirementId, plan.requirementTitle);
           } else if (status === 'failed') {
             clearInterval(pollRef.current);
             pollRef.current = null;
@@ -338,11 +355,11 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
   };
 
   /** 拉取生成好的用例。 */
-  const loadCases = async (reqId) => {
+  const loadCases = async (reqId, requirementTitle) => {
     setStage('正在读取生成的用例…');
     try {
       const res = await apiTestgenCases(reqId);
-      const { usable, dropped } = buildUsableCases(res.items || []);
+      const { usable, dropped } = buildUsableCases(res.items || [], requirementTitle);
       setCases(usable);
       setSelected(new Set(usable.map((_c, i) => i)));
       setBusy(false);
@@ -430,7 +447,7 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
             key={m.id}
             type="button"
             className={'ai-mode-btn' + (mode === m.id ? ' active' : '')}
-            onClick={() => { setMode(m.id); setPlan(null); setCases([]); }}
+            onClick={() => { setMode(m.id); setPlan(null); setCases([]); setWorkflowReview(null); }}
             disabled={busy}
           >
             <b>{m.label}</b>
@@ -508,10 +525,10 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
         <Button
           size="sm"
           variant="primary"
-          onPress={mode === 'quick' ? runQuick : runDeep}
+          onPress={mode === 'quick' ? runQuick : mode === 'workflow' ? runWorkflow : runDeep}
           isDisabled={busy}
         >
-          {mode === 'quick' ? '开始生成' : '提交分析'}
+          {mode === 'deep' ? '提交分析' : '开始生成'}
         </Button>
         {busy ? <span className="ai-status">{stage}</span> : null}
       </div>
@@ -538,6 +555,13 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
             <Button size="sm" variant="ghost" onPress={() => setPlan(null)} isDisabled={busy}>返回修改</Button>
           </div>
         </div>
+      ) : null}
+
+      {workflowReview ? (
+        <details className="ai-panel">
+          <summary>工作流质量评审</summary>
+          <pre className="ai-log">{JSON.stringify(workflowReview, null, 2)}</pre>
+        </details>
       ) : null}
 
       {cases.length ? (
