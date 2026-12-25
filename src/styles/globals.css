@@ -2737,3 +2737,71 @@ html.dark .ph-gsearch-item:hover { background: rgba(255, 255, 255, .06); }
 html.dark .ph-gsearch-close:hover { background: rgba(255, 255, 255, .12); color: #e8ecf4; }
 html.dark .ni-loc, html.dark .cols-head b, html.dark .ov-ring-legend-item b, html.dark .ov-list-name { color: #e8ecf4; }
 html.dark .login-title { color: #e8ecf4; }
+
+
+/* ---------- 深色主题补完：侧栏树卡片、弹窗表单、菜单与各弹层 ---------- */
+html.dark .sb-kids { border-left-color: rgba(255, 255, 255, .12); }
+/* 项目级子项卡片：浅色主题是 #fbfcfe 的白卡片，深色下换成半透明深灰 */
+html.dark .sb-kids.l1 {
+  background: rgba(255, 255, 255, .04);
+  border-color: rgba(255, 255, 255, .08);
+}
+html.dark .sb-libhead .acts .button {
+  color: #c3cbd8; background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .12);
+}
+html.dark .sb-libhead .acts .button:hover { color: #e8ecf4; background: rgba(255, 255, 255, .14); }
+html.dark .sb-item, html.dark .sb-sec-h { color: var(--foreground); }
+
+/* 新增 / 编辑用例弹窗 */
+html.dark .case-form .modal__header,
+html.dark .case-form .modal__footer { background: #1b2029; border-color: rgba(255, 255, 255, .10); }
+html.dark .case-form .modal__heading { color: #e8ecf4; }
+html.dark .case-form .cf-grid {
+  --cf-fill: rgba(255, 255, 255, .05);
+  --cf-line: rgba(255, 255, 255, .12);
+  --cf-line-hover: rgba(255, 255, 255, .22);
+}
+html.dark .case-form .cf-grid .input,
+html.dark .case-form .cf-grid .textarea,
+html.dark .case-form .cf-grid .select__trigger {
+  background: rgba(255, 255, 255, .05);
+  border-color: rgba(255, 255, 255, .12);
+  color: #e8ecf4;
+}
+html.dark .case-form .cf-grid .input:hover:not(:focus):not([data-focused="true"]),
+html.dark .case-form .cf-grid .textarea:hover:not(:focus):not([data-focused="true"]),
+html.dark .case-form .cf-grid .select__trigger:hover:not([data-focus="true"]) {
+  background: rgba(255, 255, 255, .08);
+  border-color: rgba(255, 255, 255, .22);
+}
+html.dark .case-form .cf-grid .input:focus,
+html.dark .case-form .cf-grid .input[data-focused="true"],
+html.dark .case-form .cf-grid .textarea:focus,
+html.dark .case-form .cf-grid .textarea[data-focused="true"],
+html.dark .case-form .cf-grid .select__trigger:focus-visible,
+html.dark .case-form .cf-grid .select__trigger[data-focus-visible="true"] {
+  background: rgba(255, 255, 255, .08);
+  border-color: var(--cf-focus);
+}
+html.dark .case-form .cf-grid .input[data-invalid="true"],
+html.dark .case-form .cf-grid .textarea[data-invalid="true"] {
+  background: rgba(255, 255, 255, .05); border-color: #ff5a52;
+}
+html.dark .case-form .cf-grid .input::placeholder,
+html.dark .case-form .cf-grid .textarea::placeholder { color: #8d99ad; }
+
+/* 其它弹层 */
+html.dark .exec-box { background: rgba(255, 255, 255, .05); color: #e8ecf4; }
+html.dark .ip-card { background: #1b2029; color: #e8ecf4; }
+html.dark .ph-gsearch, html.dark .ph-gsearch-panel, html.dark .ph-user-menu {
+  background: #1b2029 !important; color: #e8ecf4; border-color: rgba(255, 255, 255, .12);
+}
+html.dark .ph-user-menu-item:hover, html.dark .account-upload:hover { background: rgba(255, 255, 255, .08); }
+html.dark .login-card { background: #1b2029; color: #e8ecf4; }
+html.dark .login-input { background: rgba(255, 255, 255, .05); color: #e8ecf4; border-color: rgba(255, 255, 255, .16); }
+html.dark .login-input:disabled, html.dark .account-readonly { background: rgba(255, 255, 255, .04); color: #9aa3b2; }
+
+/* 深色下的 hover 高亮与空状态文字 */
+html.dark .ph-user-logout:hover { background: rgba(255, 59, 48, .16); color: #ff9b94; }
+html.dark .ct-empty, html.dark .ct-empty .sub, html.dark .ct-empty h3, html.dark .ct-empty b { color: var(--muted); }
+html.dark .sb-collapse { color: #8d99ad; }
