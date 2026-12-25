@@ -77,9 +77,52 @@ export async function loadServer(){
    后端路由在 /api/ai/*（Worker 的 routeAi）。
    这里统一封装：带认证、失败时抛可读错误。 */
 
+/** 网络失败重试口径：最多 5 次，仍失败才判定为「网络失败」。 */
+const NET_MAX_ATTEMPTS = 5;
+const NET_RETRY_WAIT = [800, 1500, 3000, 5000];
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * 带重试的 fetch：
+ *   - 网络层失败（fetch 直接抛错，如 Failed to fetch）与 5xx/429 才重试；
+ *   - 4xx 属确定性错误（参数/权限），直接抛出，不浪费重试次数；
+ *   - 连着 5 次都打不通，才判定为「网络失败」，并说清是哪一步不通。
+ * onRetry 把重试进度透给界面，避免用户以为卡死。
+ */
+export async function fetchWithRetry(url, options, hooks = {}) {
+  const onRetry = hooks.onRetry;
+  const waits = Array.isArray(hooks.waits) && hooks.waits.length ? hooks.waits : NET_RETRY_WAIT;
+  let lastError = null;
+  for (let attempt = 1; attempt <= NET_MAX_ATTEMPTS; attempt++) {
+    let response = null;
+    let netError = null;
+    try {
+      response = await fetch(url, options);
+    } catch (err) {
+      netError = err;
+    }
+    if (response) {
+      const retryable = response.status >= 500 || response.status === 429;
+      if (!retryable) return response;
+      if (attempt === NET_MAX_ATTEMPTS) {
+        throw new Error('网络失败：已重试 ' + NET_MAX_ATTEMPTS + ' 次，后端仍返回 HTTP ' + response.status + '（' + url + '）。');
+      }
+      lastError = new Error('HTTP ' + response.status);
+    } else {
+      lastError = netError;
+    }
+    if (attempt < NET_MAX_ATTEMPTS) {
+      if (onRetry) onRetry({ attempt: attempt + 1, max: NET_MAX_ATTEMPTS, reason: (lastError && lastError.message) || '网络错误' });
+      await sleep(waits[attempt - 1] || 0);
+    }
+  }
+  const reason = (lastError && lastError.message) || '网络错误';
+  throw new Error('网络失败：已重试 ' + NET_MAX_ATTEMPTS + ' 次仍无法连接 ' + url + '（' + reason + '）。请检查本机网络/代理、浏览器插件拦截，或确认后端已部署且域名可访问。');
+}
+
 async function aiFetch(path, options = {}) {
   const headers = authHeaders({ 'Content-Type': 'application/json', ...(options.headers || {}) });
-  const response = await fetch(api('/api/ai' + path), { ...options, headers });
+  const response = await fetchWithRetry(api('/api/ai' + path), { ...options, headers });
   const text = await response.text();
   let data = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = null; }
@@ -183,11 +226,31 @@ export function apiAiRebuildFts(){
  * onMeta 接收后端补发的元信息（如 finishReason=length 表示输出被截断）。
  * 返回完整文本，便于调用方在结束后做 JSON 解析。
  */
+/**
+ * 探活 AI 接口：返回 {ok, status, message}。
+ * 「Failed to fetch」是浏览器层面的 TypeError，看不出是断网、CORS、还是后端没部署，
+ * 这里用一个轻量 GET 把真实原因问出来，好让报错能直接指向问题。
+ */
 export async function apiAiStream(payload, onDelta, onMeta){
   const headers = authHeaders({ 'Content-Type': 'application/json' });
-  const response = await fetch(api('/api/ai/stream'), {
-    method: 'POST', headers, body: JSON.stringify(payload),
-  });
+  const target = api('/api/ai/stream');
+  const options = { method: 'POST', headers, body: JSON.stringify(payload) };
+  let response = null;
+  try {
+    // 网络层失败自动重试，最多 5 次；重试进度通过 onMeta 透给界面
+    response = await fetchWithRetry(target, options, {
+      onRetry: (info) => {
+        if (onMeta) onMeta({ type: 'retry', attempt: info.attempt, max: info.max, reason: info.reason });
+      },
+    });
+  } catch (err) {
+    // 绝对地址连不上时，再试一次同源相对路径（应用与接口同源、或经 dev proxy 转发时可用）
+    try {
+      response = await fetch('/api/ai/stream', options);
+    } catch {
+      throw err;   // 保留带重试次数的诊断信息
+    }
+  }
   if (!response.ok) {
     const text = await response.text();
     let message = 'AI 生成失败（HTTP ' + response.status + '）';

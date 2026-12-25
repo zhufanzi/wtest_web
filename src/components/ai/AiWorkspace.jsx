@@ -205,7 +205,14 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
         target: resolvedTarget ? resolvedTarget.sel : null,
       }, (_delta, accumulated) => {
         setProgressText(accumulated.slice(-400));
-      }, (meta) => { if (meta && meta.finishReason === 'length') hitLength = true; });
+      }, (meta) => {
+        if (!meta) return;
+        if (meta.type === 'retry') {
+          setProgressText('网络异常，正在重试（' + meta.attempt + '/' + meta.max + '）：' + (meta.reason || ''));
+        } else if (meta.finishReason === 'length') {
+          hitLength = true;
+        }
+      });
       setProgress(prev => (prev ? { ...prev, current: 1 } : prev));
       const parsed = parseCases(full);
       const list = parsed.items;
@@ -250,7 +257,12 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
         stream: (payload, onMeta) => apiAiStream(
           payload,
           (_delta, accumulated) => setProgressText(accumulated.slice(-400)),
-          onMeta,
+          (meta) => {
+            if (meta && meta.type === 'retry') {
+              setProgressText('网络异常，正在重试（' + meta.attempt + '/' + meta.max + '）：' + (meta.reason || ''));
+            }
+            if (onMeta) onMeta(meta);
+          },
         ),
         onStage: (_node, index) => { setProgress(prev => (prev ? { ...prev, current: index } : prev)); setProgressText(''); },
       });
