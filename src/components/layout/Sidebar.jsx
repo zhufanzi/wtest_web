@@ -5,6 +5,7 @@ import { useApp, useCollapseKey, useSidebarState, sidebarStore } from '../../app
 import logoUrl from '../../assets/logo-sidebar.png';
 import { IconEdit, IconDelete, IconPlus, IconProject, IconFolder, IconDoc, IconHome } from '../common/Icons.jsx';
 import LiquidCreateButton from './LiquidCreateButton.jsx';
+import ThemeToggle from './ThemeToggle.jsx';
 
 /* ---------- 拖拽落点高亮 store ----------
  * 高亮必须由「行自己订阅」：所有行都在 React.memo 分组里，若像原来那样放在 Sidebar 的
@@ -425,6 +426,7 @@ export default function Sidebar({actions}){
         <div className="sb-brand-name">测试用例</div>
         <div className="sb-brand-sub">管理平台</div>
       </div>
+      <ThemeToggle/>
     </div>
 
     {/* 顶部独立区：首页入口 + 项目库标题 */}

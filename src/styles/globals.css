@@ -2612,3 +2612,128 @@ body.sb-anim .page-card {
   border-radius: 8px;
   padding: 7px 10px;
 }
+
+
+/* ==========================================================================
+   主题切换：日月按钮 + 径向揭示（Circular Reveal）+ 深色主题覆盖
+   ========================================================================== */
+
+/* 侧栏品牌区右上角的主题按钮 */
+.sb-theme-btn {
+  margin-left: auto; flex: 0 0 auto;
+  width: 30px; height: 30px; padding: 0;
+  display: grid; place-items: center;
+  border-radius: 9px;
+  border: 1px solid rgba(10, 124, 255, .14);
+  background: rgba(255, 255, 255, .72);
+  color: #12203a;
+  cursor: pointer;
+  transition: background .15s ease, transform .15s ease, color .15s ease, border-color .15s ease;
+}
+.sb-theme-btn:hover { background: #fff; transform: translateY(-1px); border-color: rgba(10, 124, 255, .28); }
+.sb-theme-btn:active { transform: none; }
+.sb-theme-btn:focus-visible { outline: 2px solid #0a7cff; outline-offset: 2px; }
+
+/* 径向揭示遮罩：以点击处为圆心，半径扩到 535px 后切换主题 */
+.theme-reveal {
+  position: fixed; inset: 0; z-index: 4000;
+  pointer-events: none;
+  background-attachment: fixed;
+  clip-path: circle(0px at var(--reveal-x, 50%) var(--reveal-y, 50%));
+}
+/* 遮罩用「目标主题的背景色」，与切换后的页面同色，切换瞬间没有接缝 */
+.theme-reveal-dark { background: linear-gradient(168deg, #12151b 0%, #171b23 52%, #141820 100%); }
+.theme-reveal-light { background: linear-gradient(168deg, #f6f8fb 0%, #eef1f6 52%, #edf1f7 100%); }
+
+/* ---------- 深色主题 ---------- */
+/* HeroUI 自带 .dark 令牌（按钮/输入框/表格/弹窗自动变深），这里补平台自有界面 */
+html.dark body {
+  color: #e8ecf4;
+  background: linear-gradient(168deg, #12151b 0%, #171b23 52%, #141820 100%);
+}
+html.dark h1, html.dark h2, html.dark h3, html.dark h4,
+html.dark b, html.dark strong { color: #e8ecf4; }
+html.dark .page-card {
+  background-color: rgba(23, 27, 35, .72);
+  background-image:
+    linear-gradient(158deg, rgba(255, 255, 255, .07) 0%, rgba(255, 255, 255, .02) 14%, rgba(255, 255, 255, 0) 30%),
+    radial-gradient(70% 30% at 12% 0%, rgba(255, 255, 255, .08), rgba(255, 255, 255, 0) 70%);
+  border-color: rgba(255, 255, 255, .10);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .06),
+    0 22px 48px -24px rgba(0, 0, 0, .65);
+}
+html.dark .sidebar {
+  background: rgba(23, 27, 35, .60);
+  border-color: rgba(255, 255, 255, .10);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .05),
+    0 22px 48px -24px rgba(0, 0, 0, .60);
+}
+html.dark .sidebar::after {
+  background:
+    linear-gradient(158deg, rgba(255, 255, 255, .05) 0%, rgba(255, 255, 255, .01) 16%, rgba(255, 255, 255, 0) 34%),
+    radial-gradient(95% 42% at 22% 0%, rgba(255, 255, 255, .07), rgba(255, 255, 255, 0) 72%);
+}
+html.dark .sb-brand-name { color: #eef2fa; }
+html.dark .sb-brand-sub { color: #8d99ad; }
+html.dark .sb-logo, html.dark .sb-brand-mini { background: #1b2029; border-color: rgba(255, 255, 255, .12); }
+html.dark .sb-top { border-bottom-color: rgba(255, 255, 255, .08); }
+html.dark .sb-rail-sep { background: rgba(255, 255, 255, .12); }
+html.dark .sb-create { background: linear-gradient(180deg, #1b2029, #161b23); border-color: rgba(76, 155, 255, .22); }
+html.dark .sb-create-label { color: #e8ecf4; }
+html.dark .sb-theme-btn { background: rgba(255, 255, 255, .06); border-color: rgba(255, 255, 255, .12); color: #e8ecf4; }
+html.dark .sb-theme-btn:hover { background: rgba(255, 255, 255, .12); }
+html.dark .ph-burger span { background: #b9c2d0; }
+html.dark .card-filters {
+  background-color: rgba(23, 27, 35, .68) !important;
+  border-color: rgba(255, 255, 255, .10);
+}
+html.dark .case-table td.ct, html.dark .case-table .table__cell { color: #e8ecf4; }
+html.dark .case-table .table__row .table__cell { border-bottom-color: rgba(255, 255, 255, .08); }
+html.dark .case-table .table__column::after { background: rgba(255, 255, 255, .16); }
+html.dark .popover { background-color: rgba(24, 28, 36, .96) !important; }
+html.dark .popover [data-slot="popover-overlay-arrow"] { fill: rgba(24, 28, 36, .96); }
+html.dark .cols-head b, html.dark .ni-loc, html.dark .ai-loc-path { color: #e8ecf4; }
+html.dark .ai-loc { border-color: rgba(255, 255, 255, .12); background: rgba(76, 155, 255, .08); }
+html.dark .ai-notice-ok { color: #86efac; }
+html.dark .ai-notice-warn { color: #fcd34d; }
+html.dark .ai-notice-err { color: #fca5a5; }
+html.dark .sb-rail-create, html.dark .sb-create-plus { background: #2f7ef7 !important; }
+
+
+/* ---------- 深色主题补充：表格、筛选栏、弹窗、浮层 ---------- */
+html.dark .case-table .table__header th,
+html.dark .case-table .table__header th.ct { color: #e8ecf4; }
+html.dark .case-table th.ct,
+html.dark .case-table td.ct { color: #e8ecf4; }
+@media (hover: hover) {
+  html.dark .case-table .table__row:hover .table__cell { background: rgba(255, 255, 255, .05); }
+}
+html.dark .filters { border-bottom-color: rgba(255, 255, 255, .08); }
+html.dark .cols-trigger {
+  background: rgba(255, 255, 255, .08) !important;
+  color: #d6dbe4 !important;
+  border-color: rgba(255, 255, 255, .12) !important;
+}
+html.dark .cols-trigger:hover { background: rgba(255, 255, 255, .14) !important; color: #e8ecf4 !important; }
+html.dark .sb-seclabel { color: #8d99ad; }
+html.dark .sidebar .hb-icon,
+html.dark .row-acts .hb-icon { color: #c3cbd8; }
+html.dark .sb-libhead .acts .button:hover { color: #e8ecf4; background: rgba(255, 255, 255, .12); }
+html.dark .modal__dialog {
+  background: #1b2029 !important;
+  border-color: rgba(255, 255, 255, .10);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .30), 0 32px 64px -28px rgba(0, 0, 0, .70) !important;
+}
+html.dark .popover {
+  background-color: rgba(24, 28, 36, .82) !important;
+  background-image:
+    linear-gradient(158deg, rgba(255, 255, 255, .06) 0%, rgba(255, 255, 255, .02) 14%, rgba(255, 255, 255, 0) 32%) !important;
+  border-color: rgba(255, 255, 255, .12);
+}
+html.dark .ph-gsearch, html.dark .ph-gsearch-item { background: #1b2029; }
+html.dark .ph-gsearch-item:hover { background: rgba(255, 255, 255, .06); }
+html.dark .ph-gsearch-close:hover { background: rgba(255, 255, 255, .12); color: #e8ecf4; }
+html.dark .ni-loc, html.dark .cols-head b, html.dark .ov-ring-legend-item b, html.dark .ov-list-name { color: #e8ecf4; }
+html.dark .login-title { color: #e8ecf4; }
