@@ -2639,7 +2639,10 @@ body.sb-anim .page-card {
   position: fixed; inset: 0; z-index: 4000;
   pointer-events: none;
   background-attachment: fixed;
+  /* 遮罩始终铺满视口，只靠 clip-path 圆形裁剪决定露出范围：
+     扩到 535px 后再继续扩到整屏，切换瞬间看不到未覆盖的旧主题。 */
   clip-path: circle(0px at var(--reveal-x, 50%) var(--reveal-y, 50%));
+  will-change: clip-path;
 }
 /* 遮罩用「目标主题的背景色」，与切换后的页面同色，切换瞬间没有接缝 */
 .theme-reveal-dark { background: linear-gradient(168deg, #12151b 0%, #171b23 52%, #141820 100%); }

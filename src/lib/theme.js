@@ -12,6 +12,8 @@
 export const THEME_KEY = 'wtest-theme';
 export const REVEAL_RADIUS = 535;
 export const REVEAL_DURATION = 1450;
+/** 扩到 535px 后继续铺满视口所需的时间，避免未覆盖区域在切换瞬间闪屏。 */
+export const COVER_DURATION = 320;
 
 export function readTheme(storage) {
   try {
@@ -50,11 +52,41 @@ export function prefersReducedMotion(win) {
   return !!(win && win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches);
 }
 
+/**
+ * 点击处到视口最远角的距离：遮罩必须扩到这个半径才能盖住整屏。
+ * 只扩到 535px 会在切换主题时留下一圈未覆盖的旧主题区域，看起来就是闪屏。
+ */
+export function coverRadius(x, y, width, height) {
+  const w = Number(width) || 0;
+  const h = Number(height) || 0;
+  const dx = Math.max(Number(x) || 0, w - (Number(x) || 0));
+  const dy = Math.max(Number(y) || 0, h - (Number(y) || 0));
+  return Math.ceil(Math.sqrt(dx * dx + dy * dy));
+}
+
+const circleAt = (radius, x, y) => 'circle(' + radius + 'px at ' + x + 'px ' + y + 'px)';
+
 /** 遮罩关键帧：从点击处半径 0 扩到目标半径。 */
 export function revealKeyframes(x, y, radius = REVEAL_RADIUS) {
   return [
-    { clipPath: 'circle(0px at ' + x + 'px ' + y + 'px)' },
-    { clipPath: 'circle(' + radius + 'px at ' + x + 'px ' + y + 'px)' },
+    { clipPath: circleAt(0, x, y) },
+    { clipPath: circleAt(radius, x, y) },
+  ];
+}
+
+/**
+ * 一条连续时间线上的两段扩张：0 → 535px 占前 82%，再顺势铺满整屏。
+ *
+ * 之前把它写成两条首尾相接的动画，第一条结束后要重新启动第二条，
+ * 中间有停顿和重新加速，看起来像"铺满了又重新铺一次"。
+ * 这里用带 offset 的关键帧，下一次扩张接着上一次的速度走，没有接缝。
+ */
+export function coverKeyframes(x, y, radius = REVEAL_RADIUS, cover = radius, ratio = 0.82) {
+  if (!(cover > radius)) return revealKeyframes(x, y, radius);
+  return [
+    { clipPath: circleAt(0, x, y), offset: 0, easing: 'cubic-bezier(.32, .72, .28, 1)' },
+    { clipPath: circleAt(radius, x, y), offset: ratio, easing: 'ease-out' },
+    { clipPath: circleAt(cover, x, y), offset: 1 },
   ];
 }
 
@@ -92,9 +124,14 @@ export async function circularReveal({
     return { animated: false };
   }
 
-  const animation = overlay.animate(revealKeyframes(x, y, radius), {
-    duration,
-    easing: 'cubic-bezier(.65, 0, .35, 1)',
+  // 535px 只能盖住点击处周围一片，直接换主题会让屏幕其余部分"啪"地变黑。
+  // 所以一条动画直接扩到整屏：535px 落在 82% 的时间点上，之后顺势铺满，没有第二段重启。
+  const cover = coverRadius(x, y, win ? win.innerWidth : 0, win ? win.innerHeight : 0);
+  const total = cover > radius ? duration + COVER_DURATION : duration;
+  const ratio = total > 0 ? duration / total : 1;
+  const animation = overlay.animate(coverKeyframes(x, y, radius, cover, ratio), {
+    duration: total,
+    easing: 'linear',
     fill: 'forwards',
   });
   try {
@@ -102,8 +139,16 @@ export async function circularReveal({
   } catch {
     /* 动画被中断也要保证主题最终切换 */
   }
+
   applyTheme(theme, root);
   writeTheme(theme, storage);
+
+  // 遮罩与新主题同色，直接移除会让卡片/侧栏"弹"出来；淡出一次过渡更自然。
+  try {
+    await overlay.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, easing: 'ease-out' }).finished;
+  } catch {
+    /* 淡出失败不影响主题已落地 */
+  }
   overlay.remove();
   return { animated: true };
 }
