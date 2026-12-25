@@ -4,6 +4,7 @@ import { Button } from '@heroui/react';
 import { useApp, useCollapseKey, useSidebarState, sidebarStore } from '../../app/AppProvider.jsx';
 import logoUrl from '../../assets/logo-sidebar.png';
 import { IconEdit, IconDelete, IconPlus, IconProject, IconFolder, IconDoc, IconHome } from '../common/Icons.jsx';
+import LiquidCreateButton from './LiquidCreateButton.jsx';
 
 /* ---------- 拖拽落点高亮 store ----------
  * 高亮必须由「行自己订阅」：所有行都在 React.memo 分组里，若像原来那样放在 Sidebar 的
@@ -273,6 +274,8 @@ export default function Sidebar({actions}){
   const atHome=ui.currentSel.type==='all';
   // 宽度/折叠走独立 store：折叠不再改 ui → App/FilterBar/StatsPage 不重渲（原每次切换全页重渲是掉帧主因之一）
   const {width,collapsed}=useSidebarState();
+  // 液态新增按钮展开时，两个入口会探出侧栏卡片，需要临时放开侧栏裁剪
+  const [liquidOpen,setLiquidOpen]=React.useState(false);
   const asideRef=React.useRef(null);
   const [resizing,setResizing]=React.useState(false);
   // 展开态整树常驻：折叠只切显示，不再卸载/重建 84+ 节点（原展开瞬间 140~308ms 长任务）。
@@ -395,7 +398,7 @@ export default function Sidebar({actions}){
   const sel=ui.currentSel;
 
   return <aside ref={asideRef}
-    className={'sidebar sb2'+(resizing?' resizing':'')}
+    className={'sidebar sb2'+(resizing?' resizing':'')+(liquidOpen?' sb-liquid-open':'')}
     style={{width}}>
 
     {/* 折叠态：图标导航栏（mini rail） */}
@@ -452,10 +455,18 @@ export default function Sidebar({actions}){
       <span className="sb-label">回收站</span>
     </button>
     {/* 左下角新增入口（对应设计图 Create new task 卡片） */}
-    <button type="button" className="sb-create" title="新增" onClick={()=>actions.openNewItem()}>
-      <span className="sb-create-plus"><IconPlus size={18}/></span>
-      <span className="sb-create-label">新增</span>
-    </button>
+    <div className="sb-create is-liquid">
+      <LiquidCreateButton
+        onOpenChange={setLiquidOpen}
+        onCreateProject={()=>actions.prompt('新建项目','项目名称','',n=>actions.addProject(n))}
+        onCreateCase={()=>{
+          // 已选中具体用例文件时直接进用例表单，否则打开「新增用例」页签
+          const sel=ui.currentSel||{type:'all'};
+          if(sel.type==='file'&&sel.fid) actions.openNewItem();
+          else actions.openDialog({kind:'newItem',title:'新增用例',tab:'case'});
+        }}
+      />
+    </div>
     <div className="side-resize" onPointerDown={onResizeDown}/>
     </div>}
   </aside>;

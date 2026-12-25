@@ -6,8 +6,10 @@ import {
   apiTestgenConfirm, apiTestgenCases, apiAiCreateRequirement,
 } from '../../lib/api.js';
 import { buildUsableCases } from '../../lib/aiCases.js';
-import { runCaseWorkflow } from '../../lib/aiWorkflow.js';
-import { normalizeCaseForWrite, validateCaseFormat } from '../../lib/formatSpec.js';
+import { runCaseWorkflow, extractWorkflowCases } from '../../lib/aiWorkflow.js';
+import { recoverJson } from '../../lib/jsonRecovery.js';
+import { startProgress, progressView, targetBlockReason } from '../../lib/aiProgress.js';
+import { normalizeCaseForWrite, validateCaseFormat, FALLBACK_RULES_TEXT } from '../../lib/formatSpec.js';
 import AiCasePreview from './AiCasePreview.jsx';
 import PathCascader from '../dialogs/PathCascader.jsx';
 import { findProject, findPlatform, findFile } from '../../lib/model.js';
@@ -49,24 +51,16 @@ const MODES = [
   { id: 'deep', label: '深度生成', hint: 'testgen 多智能体：需求分析 → 人工评审 → 分批生成' },
 ];
 
-/** 把流式返回的文本解析成用例数组（兼容对象/数组两种形态）。 */
+/**
+ * 把流式返回的文本解析成用例数组。
+ * 走统一的容错解析（jsonRecovery）：代码块围栏、夹带的解释文字、伪 JSON、被截断的输出都能兜住；
+ * 解析不出来时把原因一起带出去，避免「模型没输出」和「输出格式不对」混为一谈。
+ */
 function parseCases(text) {
-  let value = text;
-  if (typeof value === 'string') {
-    const fenced = value.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-    if (fenced) value = fenced[1].trim();
-    try { value = JSON.parse(value); } catch { return []; }
-  }
-  if (Array.isArray(value)) return value;
-  if (!value || typeof value !== 'object') return [];
-  for (const key of ['cases', 'items', 'results']) {
-    if (Array.isArray(value[key])) return value[key];
-  }
-  for (const key of ['data', 'result', 'payload']) {
-    const nested = parseCases(value[key]);
-    if (nested.length) return nested;
-  }
-  return [];
+  const result = recoverJson(text);
+  if (!result.ok) return { items: [], truncated: false, error: result.error };
+  const items = extractWorkflowCases(result.value);
+  return { items: items || [], truncated: result.truncated, strategy: result.strategy };
 }
 
 export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
@@ -77,6 +71,7 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
   const [fileName, setFileName] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [stage, setStage] = React.useState('');
+  const [progress, setProgress] = React.useState(null);
   const [progressText, setProgressText] = React.useState('');
   const [cases, setCases] = React.useState([]);
   const [selected, setSelected] = React.useState(() => new Set());
@@ -137,6 +132,18 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
     };
   }, [domain, selValue, newFileName]);
 
+  /** 未指定生成位置时拦下生成：给出提示并展开位置选择器。 */
+  const ensureTarget = () => {
+    const reason = targetBlockReason(resolvedTarget);
+    if (!reason) return true;
+    setNotice({ type: 'err', text: reason });
+    setShowPicker(true);
+    actions.toast(reason, 'warning');
+    return false;
+  };
+
+  const progressInfo = React.useMemo(() => progressView(progress), [progress]);
+
   const setAllSelected = (list, checked) => {
     setSelected(prev => {
       const next = new Set(prev);
@@ -178,10 +185,13 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
   /* ---------- 快速生成 ---------- */
   const runQuick = async () => {
     if (!content.trim()) { actions.toast('请先填写或上传需求内容', 'warning'); return; }
+    if (!ensureTarget()) return;
     setBusy(true);
-    setStage('正在生成…');
+    setStage('');
+    setProgress(startProgress('quick'));
     setProgressText('');
     try {
+      let hitLength = false;
       const full = await apiAiStream({
         type: 'case_generation',
         title,
@@ -190,26 +200,33 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
           requirement_content: content,
           plan_summary: '（直接依据需求正文生成，未做阶段一分析）',
           test_points: '（覆盖需求的正向、异常、边界、权限、状态流转）',
+          format_rules: FALLBACK_RULES_TEXT,
         },
         target: resolvedTarget ? resolvedTarget.sel : null,
       }, (_delta, accumulated) => {
         setProgressText(accumulated.slice(-400));
-      });
-      const list = parseCases(full);
+      }, (meta) => { if (meta && meta.finishReason === 'length') hitLength = true; });
+      setProgress(prev => (prev ? { ...prev, current: 1 } : prev));
+      const parsed = parseCases(full);
+      const list = parsed.items;
+      const cut = parsed.truncated || hitLength;
       if (!list.length) {
-        actions.toast('模型未返回可解析的用例', 'warning');
+        setProgress(prev => (prev ? { ...prev, status: 'error' } : prev));
+        actions.toast(parsed.error ? ('生成失败：' + parsed.error) : '模型未返回可解析的用例', 'warning');
       } else {
         // 生成即归一化：让预览里的优先级/编号/步骤形态就是最终落盘的形态，
         // 避免「预览报优先级非法、写入却成功了」这种自相矛盾的反馈。
         const { usable, dropped } = buildUsableCases(list, title);
+        setProgress(prev => (prev ? { ...prev, status: 'done' } : prev));
         setCases(usable);
         setSelected(new Set(usable.map((_c, i) => i)));
         setNotice({
-          type: dropped ? 'warn' : 'ok',
-          text: `已生成 ${usable.length} 条用例${dropped ? `（另有 ${dropped} 条模型未给出步骤与预期，已剔除）` : ''}，确认无误后点「写入所选用例」保存到 ${resolvedTarget ? resolvedTarget.label : '所选位置'}。`,
+          type: (dropped || cut) ? 'warn' : 'ok',
+          text: `已生成 ${usable.length} 条用例${dropped ? `（另有 ${dropped} 条模型未给出步骤与预期，已剔除）` : ''}${cut ? '（模型输出被截断，仅保留可解析部分）' : ''}，确认无误后点「写入所选用例」保存到 ${resolvedTarget ? resolvedTarget.label : '所选位置'}。`,
         });
       }
     } catch (error) {
+      setProgress(prev => (prev ? { ...prev, status: 'error' } : prev));
       actions.toast(error.message || '生成失败', 'danger');
     } finally {
       setBusy(false);
@@ -220,21 +237,35 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
 
   const runWorkflow = async () => {
     if (!content.trim()) { actions.toast('请先填写或上传需求内容', 'warning'); return; }
+    if (!ensureTarget()) return;
     setBusy(true);
+    setStage('');
+    setProgress(startProgress('workflow'));
     setCases([]);
     setWorkflowReview(null);
     setNotice(null);
     try {
       const result = await runCaseWorkflow({
         title, content, target: resolvedTarget ? resolvedTarget.sel : null,
-        stream: (payload) => apiAiStream(payload, (_delta, accumulated) => setProgressText(accumulated.slice(-400))),
-        onStage: node => { setStage(node.label + '…'); setProgressText(''); },
+        stream: (payload, onMeta) => apiAiStream(
+          payload,
+          (_delta, accumulated) => setProgressText(accumulated.slice(-400)),
+          onMeta,
+        ),
+        onStage: (_node, index) => { setProgress(prev => (prev ? { ...prev, current: index } : prev)); setProgressText(''); },
       });
       setCases(result.cases);
       setSelected(new Set(result.cases.map((_c, i) => i)));
       setWorkflowReview(result.results.case_review);
-      setNotice({ type: result.dropped ? 'warn' : 'ok', text: '工作流完成，生成 ' + result.cases.length + ' 条用例，剔除空壳 ' + result.dropped + ' 条，请评审后写入。' });
+      setProgress(prev => (prev ? { ...prev, status: 'done' } : prev));
+      const warnText = (result.warnings || []).join('；');
+      setNotice({
+        type: (result.dropped || warnText) ? 'warn' : 'ok',
+        text: '工作流完成，生成 ' + result.cases.length + ' 条用例，剔除空壳 ' + result.dropped + ' 条，请评审后写入。'
+          + (warnText ? ' 注意：' + warnText : ''),
+      });
     } catch (error) {
+      setProgress(prev => (prev ? { ...prev, status: 'error' } : prev));
       setNotice({ type: 'err', text: error.message });
       actions.toast(error.message, 'danger');
     } finally {
@@ -249,7 +280,8 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
     if (!title.trim()) { actions.toast('请填写需求标题', 'warning'); return; }
     if (!content.trim()) { actions.toast('请先填写或上传需求内容', 'warning'); return; }
     setBusy(true);
-    setStage('正在提交需求分析…');
+    setStage('');
+    setProgress(startProgress('deep'));
     try {
       // 需求先落平台 D1：testgen 挂掉时草稿仍在平台侧
       const created = await apiAiCreateRequirement({
@@ -262,7 +294,7 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
         title, content, sourceFile: fileName, target: resolvedTarget ? resolvedTarget.sel : {}, requirementId: reqId,
       });
       setTaskId(started.taskId);
-      setStage('正在分析需求…');
+      setProgress(prev => (prev ? { ...prev, current: 1 } : prev));
       pollRef.current = setInterval(async () => {
         try {
           const res = await apiTestgenProgress(started.taskId);
@@ -273,13 +305,13 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
           if (status === 'completed' || status === 'finished') {
             clearInterval(pollRef.current);
             pollRef.current = null;
-            setStage('分析完成，正在读取测试计划…');
             await loadPlan(reqId, started.taskId, title);
           } else if (status === 'failed') {
             clearInterval(pollRef.current);
             pollRef.current = null;
             setBusy(false);
             setStage('');
+            setProgress(prev => (prev ? { ...prev, status: 'error' } : prev));
             actions.toast('需求分析失败：' + (message || '未知错误'), 'danger');
           }
         } catch (error) {
@@ -287,12 +319,14 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
           pollRef.current = null;
           setBusy(false);
           setStage('');
+          setProgress(prev => (prev ? { ...prev, status: 'error' } : prev));
           actions.toast(error.message || '查询进度失败', 'danger');
         }
       }, 2000);
     } catch (error) {
       setBusy(false);
       setStage('');
+      setProgress(prev => (prev ? { ...prev, status: 'error' } : prev));
       actions.toast(error.message || '提交生成失败', 'danger');
     }
   };
@@ -302,9 +336,11 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
     try {
       const res = await apiTestgenAnalysis(reqId);
       setPlan({ data: res.analysis, requirementId: reqId, taskId: tid, requirementTitle });
+      setProgress(prev => (prev ? { ...prev, current: 2 } : prev));
     } catch (error) {
       setBusy(false);
       setStage('');
+      setProgress(prev => (prev ? { ...prev, status: 'error' } : prev));
       actions.toast(error.message || '读取测试计划失败', 'danger');
     }
   };
@@ -313,7 +349,7 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
   const confirmPlan = async () => {
     if (!plan) return;
     setBusy(true);
-    setStage('已开始分批生成，请稍候…');
+    setProgress(prev => (prev ? { ...prev, current: 3 } : prev));
     try {
       await apiTestgenConfirm({
         requirementId: plan.requirementId,
@@ -337,6 +373,7 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
             pollRef.current = null;
             setBusy(false);
             setStage('');
+            setProgress(prev => (prev ? { ...prev, status: 'error' } : prev));
             actions.toast('生成失败：' + (message || '未知错误'), 'danger');
           }
         } catch (error) {
@@ -344,19 +381,21 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
           pollRef.current = null;
           setBusy(false);
           setStage('');
+          setProgress(prev => (prev ? { ...prev, status: 'error' } : prev));
           actions.toast(error.message || '查询进度失败', 'danger');
         }
       }, 3000);
     } catch (error) {
       setBusy(false);
       setStage('');
+      setProgress(prev => (prev ? { ...prev, status: 'error' } : prev));
       actions.toast(error.message || '确认测试计划失败', 'danger');
     }
   };
 
   /** 拉取生成好的用例。 */
   const loadCases = async (reqId, requirementTitle) => {
-    setStage('正在读取生成的用例…');
+    setProgress(prev => (prev ? { ...prev, current: 4 } : prev));
     try {
       const res = await apiTestgenCases(reqId);
       const { usable, dropped } = buildUsableCases(res.items || [], requirementTitle);
@@ -364,6 +403,7 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
       setSelected(new Set(usable.map((_c, i) => i)));
       setBusy(false);
       setStage('');
+      setProgress(prev => (prev ? { ...prev, status: 'done' } : prev));
       setNotice({
         type: dropped ? 'warn' : 'ok',
         text: `已生成 ${usable.length} 条用例${dropped ? `（另有 ${dropped} 条未给出步骤与预期，已剔除）` : ''}，确认无误后点「写入所选用例」保存到 ${resolvedTarget ? resolvedTarget.label : '所选位置'}。`,
@@ -371,6 +411,7 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
     } catch (error) {
       setBusy(false);
       setStage('');
+      setProgress(prev => (prev ? { ...prev, status: 'error' } : prev));
       actions.toast(error.message || '读取用例失败', 'danger');
     }
   };
@@ -447,7 +488,7 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
             key={m.id}
             type="button"
             className={'ai-mode-btn' + (mode === m.id ? ' active' : '')}
-            onClick={() => { setMode(m.id); setPlan(null); setCases([]); setWorkflowReview(null); }}
+            onClick={() => { setMode(m.id); setPlan(null); setCases([]); setWorkflowReview(null); setProgress(null); }}
             disabled={busy}
           >
             <b>{m.label}</b>
@@ -530,8 +571,36 @@ export default function AiWorkspace({ actions, initialTarget, onCommitCases }){
         >
           {mode === 'deep' ? '提交分析' : '开始生成'}
         </Button>
-        {busy ? <span className="ai-status">{stage}</span> : null}
+        {busy && !progress ? <span className="ai-status">{stage}</span> : null}
       </div>
+      {progress ? (
+        <div className="ai-progress" role="status" aria-live="polite">
+          <div className="ai-progress-head">
+            <span className="ai-progress-text">{progressInfo.text}</span>
+            <span className="ai-progress-percent">{progressInfo.percent}%</span>
+          </div>
+          <div
+            className="ai-progress-bar"
+            role="progressbar"
+            aria-label="生成进度"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progressInfo.percent}
+          >
+            <div
+              className={'ai-progress-fill ai-progress-fill-' + progressInfo.status}
+              style={{ width: progressInfo.percent + '%' }}
+            />
+          </div>
+          <div className="ai-progress-steps">
+            {progressInfo.steps.map((step, i) => (
+              <span key={i} className={'ai-step ai-step-' + step.status}>
+                {i + 1}. {step.label}
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : null}
       {progressText ? <pre className="ai-log">{progressText}</pre> : null}
 
       {plan ? (

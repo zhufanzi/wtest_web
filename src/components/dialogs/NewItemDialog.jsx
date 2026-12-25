@@ -79,7 +79,8 @@ export default function NewItemDialog({dialog,actions}){
   const {domain,ui}=useApp();
   const ctx=React.useMemo(()=>resolveCtx(domain,ui.currentSel),[domain,ui.currentSel]);
 
-  const [kind,setKind]=React.useState('folder');
+  // 入口可指定直接打开哪个页签：液态新增按钮的「新建用例」走 case
+  const [kind,setKind]=React.useState(dialog.tab==='case'?'case':'folder');
   const [name,setName]=React.useState('');
   const [parentKey,setParentKey]=React.useState(ctx.folderKey||'');
   const [newFileName,setNewFileName]=React.useState('');

@@ -180,9 +180,10 @@ export function apiAiRebuildFts(){
 /* ---- 快速生成（SSE 流式） ---- */
 /**
  * 调用 /api/ai/stream，把 SSE 增量交给 onDelta。
+ * onMeta 接收后端补发的元信息（如 finishReason=length 表示输出被截断）。
  * 返回完整文本，便于调用方在结束后做 JSON 解析。
  */
-export async function apiAiStream(payload, onDelta){
+export async function apiAiStream(payload, onDelta, onMeta){
   const headers = authHeaders({ 'Content-Type': 'application/json' });
   const response = await fetch(api('/api/ai/stream'), {
     method: 'POST', headers, body: JSON.stringify(payload),
@@ -190,7 +191,13 @@ export async function apiAiStream(payload, onDelta){
   if (!response.ok) {
     const text = await response.text();
     let message = 'AI 生成失败（HTTP ' + response.status + '）';
-    try { const d = JSON.parse(text); if (d && d.error) message = d.error; } catch {}
+    try {
+      const d = JSON.parse(text);
+      if (d && d.error) message = d.error;
+    } catch {
+      // 后端返回纯文本（如「未知模板类型」）时也要带上原文，否则只剩一个 HTTP 码没法排查
+      if (text && text.trim()) message = text.trim().slice(0, 200);
+    }
     throw new Error(message);
   }
   if (!response.body) throw new Error('AI 生成返回空响应');
@@ -214,6 +221,9 @@ export async function apiAiStream(payload, onDelta){
         if (typeof frame.delta === 'string') {
           full += frame.delta;
           if (onDelta) onDelta(frame.delta, full);
+        } else if (frame.meta) {
+          // 后端在流结束时补发 meta（如 finishReason=length 表示输出被截断）
+          if (onMeta) onMeta(frame.meta);
         }
       } catch {}
     }
